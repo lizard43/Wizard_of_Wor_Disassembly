@@ -173,6 +173,8 @@ requirements, and emulator regression notes are in
 
 ## Service diagnostics
 
+See [original diagnostics and Midway service equipment](docs/diagnostics/README.md) for the source trace, kit information and qualification plan.
+
 The service path is part of the resident low-ROM program and verifies the board
 in a hardware-aware order:
 
