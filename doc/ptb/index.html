@@ -288,7 +288,7 @@
 <p>Rotation uses eight writes: the first four collect a 4 × 4 tile, the next four emit its rotated rows. Vertical bitmap orientation is instead controlled by destination traversal; Magic D7 has no independent vertical flip in MAME.</p>
 <h2 id="4-illustrated-transfers">4. Illustrated Transfers</h2>
 <p>These ten <strong>constructed examples</strong> isolate PTB operations; they are not extracted ROM routines. The patterns use pixel values 0–3 (illustrated as black, blue, yellow and red). Each register diagram lists the ordered port writes; the final <code>$7E</code> write starts the transfer. The composite diagrams show source and destination memory, not the temporal write order.</p>
-<p>Load the listed bytes into the indicated RAM first. The snippets program the PTB only; reserve the addresses and stop other drawing during testing. For each example the expected bytes were checked against the MAME 0.289 logic. See <a href="QUALIFICATION.md">qualification</a> for runtime status and the native Z80 test runner.</p>
+<p>Load the listed bytes into the indicated RAM first. The snippets program the PTB only; reserve the addresses and stop other drawing during testing. All ten examples passed native Z80 execution in MAME on 2026-12-20; observed port writes and memory bytes matched the documented results. See <a href="QUALIFICATION.md">qualification</a> for runtime status and the native Z80 test runner.</p>
 <h3>Normal Transfer</h3>
 <p>Consecutive source bytes are copied directly to graphics RAM.</p>
 <p>Source RAM:</p>

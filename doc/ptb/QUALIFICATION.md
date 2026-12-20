@@ -7,10 +7,18 @@
 | WoW routine excerpts and port sequences | Checked against the repository disassembly |
 | Register semantics | Checked against MAME 0.289 executable logic |
 | Ten illustrated transfers | All ten expected memory results reproduced by an independent calculation |
-| Native Z80 execution in MAME | Pending — test runner supplied, MAME unavailable in the editing environment |
+| Native Z80 execution in MAME | PASS — 10/10 on 2026-12-20, using the local WoW ROM set |
 | Physical Pattern Board | Pending |
 
-The illustrated examples are constructed test cases, not ROM routines. The calculated results do not constitute runtime qualification. The guide remains a draft until the native run is recorded.
+The illustrated examples are constructed test cases, not ROM routines. Both the independent calculation and native Z80 execution in MAME now agree with every documented transfer. Original ROM routine tracing and physical-board qualification are separate checks.
+
+## Recorded Run — 2026-12-20
+
+[Complete console transcript](qualification-20261220.txt)
+
+Result: **10/10 PASS**. All ordered port writes, resulting memory bytes, source preservation and guard checks passed.
+
+MAME reported an X2 checksum mismatch: expected CRC 9be93215, found 0b408255. The ten cases execute their own Z80 instructions in Work RAM rather than calling the X2 ROM helper; the result qualifies those cases in MAME, not the altered X2 image or original-ROM routines. The MAME version was not printed in the supplied transcript.
 
 ## Run the ten examples
 
@@ -51,7 +59,8 @@ Exercise the four orientations, shifts 1–3 and XOR erasure. Compare the actual
 
 ## Before publication
 
-- [ ] Record a 10/10 native MAME pass and preserve the actual port/byte log.
+- [x] Record a 10/10 native MAME pass and preserve the actual port/byte log.
+- [ ] Repeat with a checksum-matched original ROM set when qualifying original ROM calls.
 - [ ] Trace the original sprite and font routines.
 - [ ] Cross-check board behavior against the Card Rack System Manual; qualify on physical hardware when available.
 - [ ] Keep emulator timing estimates distinct from hardware measurements.

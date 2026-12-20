@@ -1,0 +1,60 @@
+$ mame wow -rompath roms -window -nothrottle \
+  -seconds_to_run 15 \
+  -autoboot_script doc/ptb/qualify.lua
+wow.x2 WRONG CHECKSUMS:
+    EXPECTED: CRC(9be93215) SHA1(0bc8ee6d8391104eb217b612f32856b105946682)
+       FOUND: CRC(0b408255) SHA1(5975197dae31620e929976c305dcd92c037a6fea)
+WARNING: the machine might not run correctly.
+[PTB] native Z80 qualification: 10 documented transfers
+  OUT: 78=00 79=D8 7A=24 7B=00 7C=51 7B=4F 7D=01 7E=02
+  5100: 15 40
+  5150: AB 90
+  51A0: FF E4
+[PTB] 01 Normal Transfer: PASS
+  OUT: 78=00 79=D8 7A=20 7B=00 7C=51 7B=4F 7D=01 7E=02
+  5100: 15 15
+  5150: 15 15
+  51A0: 15 15
+[PTB] 02 Constant-Source Fill: PASS
+  OUT: 78=00 79=D8 7A=26 7B=00 7C=51 7B=4D 7D=03 7E=02
+  5100: 15 15 40 40
+  5150: AB AB 90 90
+  51A0: FF FF E4 E4
+[PTB] 03 Source Byte Repetition: PASS
+  OUT: 0C=40 78=00 79=D8 7A=04 7B=01 7C=11 7B=51 7D=01 7E=02
+  5100: 01 54
+  5150: 06 EA
+  51A0: 1B FF
+[PTB] 04 Horizontal Flop: PASS
+  OUT: 78=00 79=D8 7A=34 7B=A0 7C=51 7B=AF 7D=01 7E=02
+  5100: FF E4
+  5150: AB 90
+  51A0: 15 40
+[PTB] 05 Vertical Flip: PASS
+  OUT: 0C=40 78=00 79=D8 7A=14 7B=A1 7C=11 7B=B1 7D=01 7E=02
+  5100: 1B FF
+  5150: 06 EA
+  51A0: 01 54
+[PTB] 06 Horizontal Flop and Vertical Flip: PASS
+  OUT: 0C=01 78=00 79=D8 7A=2C 7B=00 7C=11 7B=4E 7D=02 7E=02
+  5100: 05 50 40
+  5150: 2A E4 00
+  51A0: 3F F9 00
+[PTB] 07 Shift Right One Pixel with Flush: PASS
+  OUT: 19=0C 0C=08 78=00 79=D8 7A=26 7B=00 7C=11 7B=4F 7D=01 7E=02
+  5100: 3F C0
+  5150: FF 30
+  51A0: FC 0C
+[PTB] 08 Monochrome Expansion: PASS
+  OUT: 78=00 79=D8 7A=25 7B=00 7C=51 7B=4F 7D=01 7E=02
+  D800: 15 40
+  D802: AB 90
+  D804: FF E4
+[PTB] 09 Reverse Bus Transfer (Screen Readback): PASS
+  OUT: 78=00 79=D8 7A=24 7B=00 7C=D9 7B=01 7D=05 7E=00
+  D900: 15 40
+  D902: AB 90
+  D904: FF E4
+[PTB] 10 Work RAM Transfer: PASS
+[PTB] RESULT 10/10 PASS
+Average speed: 317.21% (1 seconds)
