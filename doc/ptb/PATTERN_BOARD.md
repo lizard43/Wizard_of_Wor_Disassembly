@@ -1,18 +1,14 @@
 # The Astrocade Pattern Transfer Board
 
-The Pattern Transfer Board (PTB) is a hardware block-transfer device used in Midway's arcade Astrocade system. It moves bytes between memory locations without making the Z80 execute a load and store for each byte. Combined with the Magic Function Generator, it can draw, shift, mirror and expand graphics as they are written to display memory.
+The Pattern Transfer Board (PTB) transfers blocks of memory without the Z80 executing a load and store for every byte. Used with the Magic Function Generator, it can copy, fill, shift, flop and expand graphics as they are written to display memory.
 
-The home Astrocade's 160 × 102 display requires 4,080 packed pixel bytes; the arcade 320 × 204 display requires 16,320. Doubling both dimensions quadruples the amount of data. With four times as much graphics data to move, the PTB takes address counting and row stepping away from the Z80 while the existing custom graphics hardware handles pixels.
-
-Unlike a dedicated sprite generator, this arrangement writes into a software-managed framebuffer. It is flexible, but the program still has to manage erasing, redraws, overlap and timing. The PTB also occupies the CPU bus while it transfers data. It is best understood as an early blitter, not a modern programmable GPU.
-
-This guide uses Wizard of Wor's high-resolution hardware as the example. Other Astrocade arcade configurations have different memory maps. Hexadecimal values use `$` notation. The examples use black, blue, yellow and red to represent pixel values 0–3; actual colors depend on the palette.
+Wizard of Wor's 320 × 204 display occupies 16,320 bytes, four times the home Astrocade's 160 × 102 display. This guide uses WoW's high-resolution arcade hardware, with examples derived from the register behavior and excerpts from the original DNA program. Hexadecimal values use the `$` prefix.
 
 ## 1. Hardware Architecture
 
 ![Shared backplane bus architecture](images/shared-bus.svg)
 
-The Z80 and PTB share the address, data and control bus. The PTB requests the bus, waits for the CPU to relinquish it, and issues memory read and write cycles. It does not send a complete bitmap to a separate Magic processor. A write to the Magic address window causes the graphics interface to transform that byte during the write. The next PTB transfer follows. Rotation is a special case: Magic collects four writes before emitting the four rotated bytes on subsequent writes.
+The PTB requests control of the shared Z80 address, data and control bus, then performs memory reads and writes. The write address determines whether the CPU Board's Magic hardware transforms the data. The CPU relinquishes the bus during the transfer.
 
 ![Direct and Magic write address decoding](images/write-address-paths.svg)
 
@@ -24,15 +20,13 @@ The Z80 and PTB share the address, data and control bus. The PTB requests the bu
 | `$D000–$D03F` | Protected RAM | Protected RAM via its write rules |
 | `$D040–$DFFF` | Work RAM | Work RAM |
 
-A graphics byte contains four two-bit pixels, with the leftmost pixel in bits 7–6. At 320 pixels per scanline, one row occupies 80 bytes (`$50`). For example `$15` is `00 01 01 01`. Graphics address `$5100` can be written directly or through Magic address `$1100`. The latter selects the same physical byte but enables the configured transformations.
+Four two-bit pixels occupy each byte, leftmost in bits 7–6. One scanline occupies 80 bytes (`$50`). Writing `$5100` directly and writing `$1100` through Magic address the same graphics byte.
 
 ![Conceptual timing of a Magic write](images/bus-timing.svg)
 
-These diagrams show functional connections and transaction order rather than pin-level wiring or electrical timing. The Card Rack System Manual describes the Pattern Board's bus arbitration and the CPU Board's data interface.
+The diagrams show functional bus connections, not pin-level electrical timing.
 
 ## 2. Programming the Pattern Board
-
-Seven I/O ports program the two address counters, the transfer mode and the rectangle dimensions. The destination low byte and row adjustment share a latch, so programming order matters.
 
 | Port | WoW symbol | Function |
 |---|---|---|
@@ -44,9 +38,10 @@ Seven I/O ports program the two address counters, the transfer mode and the rect
 | `$7D` | `PBXWIDE` | Width counter (positions minus one) |
 | `$7E` | `PBYHIGH` | Height counter (rows minus one); starts transfer |
 
-### Programming Sequence
+These symbols are those used in our WoW disassembly. Port `$7B` is written twice: first for the destination low byte, then for the row adjustment. Port `$7A` clears the destination low byte, so select the mode before loading the destination. Writing `$7E` starts the transfer.
 
-Copy six bytes per row for three rows from `$D800` to graphics RAM at `$5100`. The source must already contain the 18 bytes. This direct write needs no Magic setup.
+### Programming Sequence
+Example: copy six bytes per row for three rows from `$D800` to `$5100` (direct graphics RAM). Load the 18 source bytes first.
 
 ```asm
         LD      A,$00
@@ -73,9 +68,7 @@ Width = 6 − 1 = `$05`; height = 3 − 1 = `$02`; row adjustment = `$50` − `$
 
 ### Control Mode Register
 
-Six bits control the bus direction and address counters independently. The following definitions follow the executable MAME 0.289 logic; its introductory D4/D5 comments are misleading and should not be used in preference to the code.
-
-![PTB control register — output port $7A](images/control-register.svg)
+![PTB control register — output port `$7A`](images/control-register.svg)
 
 | Bit | Mask | When clear (0) | When set (1) |
 |---|---|---|---|
@@ -88,203 +81,72 @@ Six bits control the bus direction and address counters independently. The follo
 | D6 | `$40` | Unused | Unused |
 | D7 | `$80` | Unused | Unused |
 
-The important point is that these are individual hardware controls, not predefined graphics commands. A control mode is constructed by combining the required bits.
+The definitions follow the executable logic of MAME 0.289; the introductory D4/D5 comments in its source are reversed relative to that logic.
 
-### D0 — Transfer Direction ($01)
-
-Selects which address counter supplies the memory read address and which supplies the memory write address.
+### D0 — Transfer Direction (`$01`)
 
 ![D0 transfer direction](images/d0-direction.svg)
 
-- **Clear:** Read from source, write to destination.
-- **Set:** Read from destination, write to source.
+D0 exchanges the read and write roles of the two counters; it does not reverse pixel order. Compare modes `$24` and `$25`.
 
-This allows the PTB to transfer data in either direction using the two address counters. It does not reverse the order of the bitmap pixels.
-
-```asm
-    LD      A,$24       ; Source to destination
-    OUT     ($7A),A
-
-    LD      A,$25       ; Destination to source
-    OUT     ($7A),A
-```
-
-Both examples retain the same address advancement settings.
-
-### D1 — Source Byte Repetition ($02)
-
-Controls how frequently the source address advances when D2 is enabled.
+### D1 — Source Byte Repetition (`$02`)
 
 ![D1 source byte repetition](images/d1-repeat.svg)
 
-- **Clear:** Advance the source address after each byte.
-- **Set:** Advance the source address after every second byte.
+With D2 set, D1 advances the source after every second transfer rather than every transfer. This supplies the same monochrome byte twice to Magic expansion. The repetition phase starts at the beginning of a transfer and carries across rows, including flush positions; odd widths need care.
 
-This is particularly useful when combined with Magic expansion. Magic converts one eight-bit monochrome byte into two four-pixel, two-bit-per-pixel bytes. The PTB supplies the same source byte twice.
-
-```asm
-    LD      A,$0C       ; Expand zero to color 0
-    OUT     ($19),A     ; Expand one to color 3
-
-    LD      A,$08       ; Enable Magic expansion
-    OUT     ($0C),A
-
-    LD      A,$26       ; Repeat source bytes,
-    OUT     ($7A),A     ; advance source and destination
-```
-
-D1 controls byte repetition. Magic performs the actual pixel expansion.
-
-### D2 — Source Address Advancement ($04)
-
-Controls whether the source address changes at all.
+### D2 — Source Address Advancement (`$04`)
 
 ![D2 source address advancement](images/d2-source.svg)
 
-- **Clear:** Repeatedly use the same source address.
-- **Set:** Advance through the source data, subject to D1 and D3.
+Clear D2 to hold the source address. WoW uses `$22` for rectangle fills: D1 is set but does not advance the source because D2 is clear.
 
-Use D2 when the source contains a sequence of different bytes.
-
-```asm
-    LD      A,$20       ; Constant source fill
-    OUT     ($7A),A
-
-    LD      A,$24       ; Sequential pattern transfer
-    OUT     ($7A),A
-```
-
-The original WoW rectangle helper uses `$22`: D1 is set, but D2 is clear, so the source address remains fixed.
-
-### D3 — Flush ($08)
-
-Substitutes a zero byte for the final byte of each transfer row and suppresses source advancement for that final transfer position.
+### D3 — Flush (`$08`)
 
 ![D3 flush byte](images/d3-flush.svg)
 
-- **Clear:** Transfer the last byte normally.
-- **Set:** Supply zero in place of the final byte without consuming another source byte.
+D3 substitutes zero for the final transfer position of each row without advancing the source counter. For sequential, non-repeated source bytes, program width counter N rather than N−1 to provide an additional write for N source bytes per row.
 
-This is particularly useful when shifting graphics through Magic.
+![Shifted pixels emitted by the flush byte](images/d3-shift.svg)
 
-A one-pixel shift moves part of each source byte into the next destination byte. An additional zero byte allows the remaining pixels to pass through the Magic shifter.
+WoW's actor renderer uses five source bytes and six writes per row. No padding byte is stored in the actor bitmap.
 
-![The third destination byte receives the remaining shifted pixel.](images/d3-shift.svg)
-
-*The third destination byte receives the remaining shifted pixel.*
-
-```asm
-    LD      A,$01       ; Magic shift right one pixel
-    OUT     ($0C),A
-
-    LD      A,$2C       ; Normal PTB transfer plus flush
-    OUT     ($7A),A
-
-    LD      A,$02       ; Three destination bytes per row
-    OUT     ($7D),A
-```
-
-The original DNA actor renderer uses this technique. Its sprites contain five bytes per row, but the transfer uses a width counter of `$05`, providing six transfer positions.
-
-### D4 — Row Address Carry Control ($10)
-
-Controls how the high byte of the destination address is adjusted when the PTB adds the row offset to the low byte.
-
-- **Clear:** Increment the high byte if the low-byte addition generates a carry.
-- **Set:** Decrement the high byte if the low-byte addition does not generate a carry.
-
-With D4 clear, offset $00–$FF represents 0–255. With D4 set, subtract 256 from the unsigned offset: for example `$B0` becomes 176 − 256 = −80. The offset is applied after the within-row movement.
-
-For example, a one-byte-wide transfer using an 80-byte screen stride:
+### D4 — Row Address Carry Control (`$10`)
 
 ![D4 positive and negative row adjustment](images/d4-row.svg)
 
-D4 is the control that makes vertical flipping possible when combined with a suitable row adjustment and starting address.
+With D4 clear, a carry out of the low-byte addition increments the high byte. With D4 set, absence of a carry decrements it. Thus the unsigned row adjustment represents 0–255 with D4 clear, or −256 to −1 with D4 set. For example `$B0` represents −80 when D4 is set.
 
-It does not alter the individual pixel data.
-
-### D5 — Destination Address Direction ($20)
-
-Controls whether the destination counter increments or decrements within each row.
+### D5 — Destination Address Direction (`$20`)
 
 ![D5 destination address direction](images/d5-destination.svg)
 
-- **Clear:** Decrement the destination address.
-- **Set:** Increment the destination address.
-
-The destination counter does not advance after the final byte of a row. This is why we calculate the row adjustment using the width counter rather than the actual width.
-
-```asm
-    LD      A,$24       ; Increment source and destination
-    OUT     ($7A),A
-
-    LD      A,$04       ; Increment source, decrement destination
-    OUT     ($7A),A
-```
-
-For a complete horizontal flop, we must also reverse the pixels within each byte using Magic control `$40`.
+D5 selects increment or decrement within a row. The counter does not move after the final transfer position until the row adjustment is added. To flop a complete bitmap, reverse the destination byte order and use Magic `$40` to reverse pixels within each byte.
 
 ![Horizontal flop: byte order and pixel order](images/d5-flop.svg)
 
-*Each outlined group represents one packed four-pixel byte.*
+### Bitmap Orientation
 
----
+[Interactive PTB orientation](orientation.html) (open locally in a browser).
 
-### Combining D4 and D5 — Bitmap Orientation
+![PTB orientation diagram](images/orientation.svg)
 
-The two destination address controls allow the PTB to traverse the display in four different orientations.
+Row adjustment = V − (H × B), where V is the signed row stride (+80 or −80), H is the within-row direction (+1 or −1), and B is the width counter. Encode negative adjustments modulo 256 with D4 set.
 
-#### Interactive PTB Orientation
+For six destination positions per row:
 
-[Open the interactive PTB orientation diagram](orientation.html) (open locally in a browser).
+| Orientation | Start corner | PTB (no flush) | PTB (flush) | Magic (no shift) | Row adjustment |
+|---|---|---:|---:|---:|---:|
+| Normal | Upper left | `$24` | `$2C` | `$00` | `$4B` |
+| Flop | Upper right | `$04` | `$0C` | `$40` | `$55` |
+| Flip | Lower left | `$34` | `$3C` | `$00` | `$AB` |
+| Both | Lower right | `$14` | `$1C` | `$40` | `$B5` |
 
-![PTB orientation diagram — normal](images/orientation.svg)
-
-*Illustrated orientation of the six-byte, three-row source pattern. White dot marks the starting corner of the graphics region.*
-
-The general row adjustment calculation is:
-
-`Adjustment = V - (H × B)`
-
-Where V is +80 or −80 according to vertical direction, H is +1 or −1 according to horizontal direction, and B is the width counter.
-
-For a six-byte-wide pattern without flush:
-
-| Orientation | PTB | Magic | Row adjustment |
-|---|---:|---:|---:|
-| Normal | `$24` | `$00` | `$4B` |
-| Flop | `$04` | `$40` | `$55` |
-| Flip | `$34` | `$00` | `$AB` |
-| Flop and flip | `$14` | `$40` | `$B5` |
-
-### Naming the Mode Bits
-
-The original `Draw_Actor_Record` routine at `$0B92` constructs the PTB control mode from the graphics descriptor.
-
-It combines source advancement and flush with the required horizontal and vertical address controls.
-
-Named equates would make these operations particularly readable in an assembly program:
-
-```asm
-PB_REVERSE_BUS  EQU     $01
-PB_REPEAT       EQU     $02
-PB_ADV_SOURCE   EQU     $04
-PB_FLUSH        EQU     $08
-PB_REVERSE_ROW  EQU     $10
-PB_ADV_DEST     EQU     $20
-
-PB_NORMAL       EQU     PB_ADV_SOURCE+PB_ADV_DEST
-PB_FLOP         EQU     PB_ADV_SOURCE
-PB_FLIP         EQU     PB_NORMAL+PB_REVERSE_ROW
-PB_FLOP_FLIP    EQU     PB_FLOP+PB_REVERSE_ROW
-```
-
-This lets the programmer express what the hardware should do rather than memorize hexadecimal control modes.
-
+With flush enabled this width represents five source bytes plus one zero; without flush it represents six source bytes.
 
 ## 3. The Magic Function Generator
 
-Magic is part of the CPU Board's graphics interface. It works on Z80 writes as well as PTB writes; the PTB is not required. Set its control with port `$0C`. Port `$19` selects the two expansion colors. A direct write to Graphics RAM does not invoke these operations.
+Magic processes writes through `$0000`–`$3FFF` from either the Z80 or PTB. Control is written to `$0C` and expansion colors to `$19`.
 
 | Control bits | Meaning |
 |---|---|
@@ -296,48 +158,39 @@ Magic is part of the CPU Board's graphics interface. It works on Z80 writes as w
 | D6 (`$40`) | Reverse the four pixel groups within the byte |
 | D7 (`$80`) | No independent vertical flip in MAME Magic logic |
 
-With neither OR nor XOR set, the transformed byte replaces the old byte. If both are set, MAME selects OR. OR/XOR also compute pixel intercepts, useful for detecting overlap. DNA uses bit 7 of its graphics descriptor to select vertical destination traversal; that is software interpretation, not a separate Magic transformation.
-
 ![Magic operation order](images/magic-pipeline.svg)
+
+With neither OR nor XOR set, the transformed byte replaces the destination (plop). MAME gives OR precedence if both are set. OR and XOR update the pixel intercept register; XORing the same pattern twice at the same address restores the original pixels if nothing else changes between draws.
 
 ### Shift and Flush
 
-Magic preserves the previous incoming byte. For a one-pixel right shift, it combines the current byte shifted right by two bits with the low two bits of the previous byte shifted into the high end. Writing the Magic control resets the shift state in MAME. A flush supplies a zero byte at the end of a row to emit any remaining pixel and leave the latch clear for the next row. For example, input `$15 $41 $00` produces `$05 $50 $40` with a one-pixel shift from a cleared latch. The extra byte matters when the final source pixel is nonzero.
+For a one-pixel right shift, Magic combines the current byte shifted right two bits with the previous byte's low two bits. Writing `$0C` clears the shift state in MAME. With expansion disabled, a final zero emits the remaining pixels and clears the latch for the next row. For example, input `$15` `$41` `$00` becomes `$05` `$50` `$40`. Combining Magic flop with reverse destination traversal shifts the displayed pattern left.
 
 ### Expansion and Rotation
 
-Port `$19` bits 1:0 select the color for a zero bit, and bits 3:2 select the color for a one bit. `$0C` maps zero to 0 and one to 3. Magic expansion consumes the high nibble on the first write and low nibble on the second. PTB repetition supplies the original byte twice. Rotation instead uses an eight-write protocol: four writes accumulate a tile, and the next four emit its rotated rows. It is not an ordinary rectangle orientation mode. The operation examples below cover expansion, shift and flop; rotation and blending are separate Magic operations.
+Port `$19` bits 1:0 select the color for a monochrome zero; bits 3:2 select the color for a one. `$0C` maps zero to 0 and one to 3. Magic expands the high nibble then the low nibble, requiring two writes of each source byte. A PTB flush through expansion produces the selected color for zero, not necessarily zero-valued pixels.
+
+Rotation uses eight writes: the first four collect a 4 × 4 tile, the next four emit its rotated rows. Vertical bitmap orientation is instead controlled by destination traversal; Magic D7 has no independent vertical flip in MAME.
 
 ## 4. Illustrated Transfers
 
-The following ten examples use the same asymmetric 8 × 3 pixel pattern except where a different input is needed to illustrate a feature. Each shows the input memory, register programming, transfer and expected output. The PCB drawings show ordered port writes, not physical component locations. The final `$7E` value is shown on the PCB but written only to start the transfer.
+These ten **constructed examples** isolate PTB operations; they are not extracted ROM routines. The patterns use pixel values 0–3 (illustrated as black, blue, yellow and red). Each register diagram lists the ordered port writes; the final `$7E` write starts the transfer. The composite diagrams show source and destination memory, not the temporal write order.
 
-The `ORG` and `DB` source snippets describe memory contents, not instructions that initialize RAM. Load those bytes into the stated writable addresses before executing the example. Reserve the buffers, disable unrelated drawing during testing, and use the specified Magic control before Magic writes. The illustrated results are calculated from MAME 0.289; see [qualification notes](QUALIFICATION.md) for runtime test status.
+Load the listed bytes into the indicated RAM first. The snippets program the PTB only; reserve the addresses and stop other drawing during testing. For each example the expected bytes were checked against the MAME 0.289 logic. See [qualification](QUALIFICATION.md) for runtime status and the native Z80 test runner.
 
 ### Normal Transfer
 
 Consecutive source bytes are copied directly to graphics RAM.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/normal-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
 
-#### 2. Program the Pattern Board
-
-Magic programming: Not required. The transfer bypasses the Magic Function Generator.
-
-![Pattern Board PCB](images/normal-pcb.svg)
+![Pattern Board registers](images/normal-pcb.svg)
 
 ```asm
             LD      A,$00
@@ -354,26 +207,15 @@ Magic programming: Not required. The transfer bypasses the Magic Function Genera
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$4F`; destination counter starts at `$5100`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/normal-transfer.svg)
+![Transfer and resulting memory](images/normal-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement +1, followed by row adjustment +79 bytes.
+[Source memory detail](images/normal-source.svg) · [Destination memory detail](images/normal-destination.svg)
 
-#### 4. Destination RAM
-
-![Destination RAM](images/normal-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 15 40
@@ -381,32 +223,19 @@ $5150: AB 90
 $51A0: FF E4
 ```
 
----
-
 ### Constant-Source Fill
 
-D2 is clear. Every write reads the first byte $15; the remaining source bytes are untouched.
+D2 is clear. Every write reads the first byte `$15`; the remaining source bytes are untouched.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/fill-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
 
-#### 2. Program the Pattern Board
-
-Magic programming: Not required. The transfer bypasses the Magic Function Generator.
-
-![Pattern Board PCB](images/fill-pcb.svg)
+![Pattern Board registers](images/fill-pcb.svg)
 
 ```asm
             LD      A,$00
@@ -423,26 +252,15 @@ Magic programming: Not required. The transfer bypasses the Magic Function Genera
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$4F`; destination counter starts at `$5100`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/fill-transfer.svg)
+![Transfer and resulting memory](images/fill-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement +1, followed by row adjustment +79 bytes.
+[Source memory detail](images/fill-source.svg) · [Destination memory detail](images/fill-destination.svg)
 
-#### 4. Destination RAM
-
-![Destination RAM](images/fill-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 15 15
@@ -450,32 +268,19 @@ $5150: 15 15
 $51A0: 15 15
 ```
 
----
-
 ### Source Byte Repetition
 
 D1 repeats each source byte twice. Direct graphics RAM writes demonstrate repetition without Magic expansion.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/repeat-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
 
-#### 2. Program the Pattern Board
-
-Magic programming: Not required. The transfer bypasses the Magic Function Generator.
-
-![Pattern Board PCB](images/repeat-pcb.svg)
+![Pattern Board registers](images/repeat-pcb.svg)
 
 ```asm
             LD      A,$00
@@ -492,26 +297,15 @@ Magic programming: Not required. The transfer bypasses the Magic Function Genera
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$03
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$03` (4 transfer positions). Row adjustment = `$4D`; destination counter starts at `$5100`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/repeat-transfer.svg)
+![Transfer and resulting memory](images/repeat-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement +3, followed by row adjustment +77 bytes.
+[Source memory detail](images/repeat-source.svg) · [Destination memory detail](images/repeat-destination.svg)
 
-#### 4. Destination RAM
-
-![Destination RAM](images/repeat-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 15 15 40 40
@@ -519,34 +313,21 @@ $5150: AB AB 90 90
 $51A0: FF FF E4 E4
 ```
 
----
-
 ### Horizontal Flop
 
-D5 is clear, so destination bytes run right to left. Magic $40 reverses the four pixels within each byte.
+D5 is clear, so destination bytes run right to left. Magic `$40` reverses the four pixels within each byte.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/flop-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
-
-#### 2. Program the Pattern Board
-
-Program Magic first, then the Pattern Board.
 
 ![CPU Board — Magic registers](images/flop-magic.svg)
 
-![Pattern Board PCB](images/flop-pcb.svg)
+![Pattern Board registers](images/flop-pcb.svg)
 
 ```asm
             LD      A,$40
@@ -565,28 +346,15 @@ Program Magic first, then the Pattern Board.
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$51`; destination counter starts at `$1101`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/flop-transfer.svg)
+![Transfer and resulting memory](images/flop-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement -1, followed by row adjustment +81 bytes.
+[Source memory detail](images/flop-source.svg) · [Destination memory detail](images/flop-destination.svg)
 
-Writes use the Magic address window; the physical graphics RAM address is the write address plus `$4000`.
-
-#### 4. Destination RAM
-
-![Destination RAM](images/flop-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 01 54
@@ -594,32 +362,19 @@ $5150: 06 EA
 $51A0: 1B FF
 ```
 
----
-
 ### Vertical Flip
 
 D4 is set and the row offset is negative. The destination starts on the bottom scanline.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/flip-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
 
-#### 2. Program the Pattern Board
-
-Magic programming: Not required. The transfer bypasses the Magic Function Generator.
-
-![Pattern Board PCB](images/flip-pcb.svg)
+![Pattern Board registers](images/flip-pcb.svg)
 
 ```asm
             LD      A,$00
@@ -636,26 +391,15 @@ Magic programming: Not required. The transfer bypasses the Magic Function Genera
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$AF`; destination counter starts at `$51A0`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/flip-transfer.svg)
+![Transfer and resulting memory](images/flip-transfer.svg)
 
-The destination-counter row displacement is -$50: within-row displacement +1, followed by row adjustment -81 bytes.
+[Source memory detail](images/flip-source.svg) · [Destination memory detail](images/flip-destination.svg)
 
-#### 4. Destination RAM
-
-![Destination RAM](images/flip-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: FF E4
@@ -663,34 +407,21 @@ $5150: AB 90
 $51A0: 15 40
 ```
 
----
-
 ### Horizontal Flop and Vertical Flip
 
 Combine reverse destination traversal, negative row adjustment and Magic pixel flop.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/both-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
-
-#### 2. Program the Pattern Board
-
-Program Magic first, then the Pattern Board.
 
 ![CPU Board — Magic registers](images/both-magic.svg)
 
-![Pattern Board PCB](images/both-pcb.svg)
+![Pattern Board registers](images/both-pcb.svg)
 
 ```asm
             LD      A,$40
@@ -709,28 +440,15 @@ Program Magic first, then the Pattern Board.
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$B1`; destination counter starts at `$11A1`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/both-transfer.svg)
+![Transfer and resulting memory](images/both-transfer.svg)
 
-The destination-counter row displacement is -$50: within-row displacement -1, followed by row adjustment -79 bytes.
+[Source memory detail](images/both-source.svg) · [Destination memory detail](images/both-destination.svg)
 
-Writes use the Magic address window; the physical graphics RAM address is the write address plus `$4000`.
-
-#### 4. Destination RAM
-
-![Destination RAM](images/both-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 1B FF
@@ -738,36 +456,21 @@ $5150: 06 EA
 $51A0: 01 54
 ```
 
----
-
 ### Shift Right One Pixel with Flush
 
 D3 supplies a zero on the last transfer position of each row, without consuming a source byte. Magic shifts by two bits (one pixel).
 
-The first row ends with a nonzero pixel (`$41`) so the flush produces a visible result.
+Source RAM:
 
-#### 1. Source RAM
-
-![Source RAM](images/flush-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$41
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 41
+$D802: AB 90
+$D804: FF E4
 ```
-
-#### 2. Program the Pattern Board
-
-Program Magic first, then the Pattern Board.
 
 ![CPU Board — Magic registers](images/flush-magic.svg)
 
-![Pattern Board PCB](images/flush-pcb.svg)
+![Pattern Board registers](images/flush-pcb.svg)
 
 ```asm
             LD      A,$01
@@ -786,28 +489,15 @@ Program Magic first, then the Pattern Board.
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$02
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$02` (3 transfer positions). Row adjustment = `$4E`; destination counter starts at `$1100`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/flush-transfer.svg)
+![Transfer and resulting memory](images/flush-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement +2, followed by row adjustment +78 bytes.
+[Source memory detail](images/flush-source.svg) · [Destination memory detail](images/flush-destination.svg)
 
-Writes use the Magic address window; the physical graphics RAM address is the write address plus `$4000`.
-
-#### 4. Destination RAM
-
-![Destination RAM](images/flush-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 05 50 40
@@ -815,36 +505,21 @@ $5150: 2A E4 00
 $51A0: 3F F9 00
 ```
 
----
-
 ### Monochrome Expansion
 
 D1 repeats each monochrome source byte. Magic expands the high nibble then the low nibble, mapping 0 to color 0 and 1 to color 3.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/expand-source.svg)
-
-Source bytes at `$D800`; row stride `$01`.
-
-```asm
-            ORG     $D800
-            DB      $78
-            ORG     $D801
-            DB      $F4
-            ORG     $D802
-            DB      $E2
+```text
+$D800: 78
+$D801: F4
+$D802: E2
 ```
-
-#### 2. Program the Pattern Board
-
-Program Magic first, then the Pattern Board.
 
 ![CPU Board — Magic registers](images/expand-magic.svg)
 
-Expansion colors map monochrome zero to color 0 and one to color 3.
-
-![Pattern Board PCB](images/expand-pcb.svg)
+![Pattern Board registers](images/expand-pcb.svg)
 
 ```asm
             LD      A,$0C
@@ -865,28 +540,15 @@ Expansion colors map monochrome zero to color 0 and one to color 3.
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$4F`; destination counter starts at `$1100`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/expand-transfer.svg)
+![Transfer and resulting memory](images/expand-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement +1, followed by row adjustment +79 bytes.
+[Source memory detail](images/expand-source.svg) · [Destination memory detail](images/expand-destination.svg)
 
-Writes use the Magic address window; the physical graphics RAM address is the write address plus `$4000`.
-
-#### 4. Destination RAM
-
-![Destination RAM](images/expand-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $5100: 3F C0
@@ -894,32 +556,19 @@ $5150: FF 30
 $51A0: FC 0C
 ```
 
----
-
 ### Reverse Bus Transfer (Screen Readback)
 
 D0 exchanges read and write roles: the destination counter reads screen RAM and the source counter writes consecutive Work RAM bytes.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/reverse-source.svg)
-
-Source bytes at `$5100`; row stride `$50`.
-
-```asm
-            ORG     $5100
-            DB      $15,$40
-            ORG     $5150
-            DB      $AB,$90
-            ORG     $51A0
-            DB      $FF,$E4
+```text
+$5100: 15 40
+$5150: AB 90
+$51A0: FF E4
 ```
 
-#### 2. Program the Pattern Board
-
-Magic programming: Not required. The transfer bypasses the Magic Function Generator.
-
-![Pattern Board PCB](images/reverse-pcb.svg)
+![Pattern Board registers](images/reverse-pcb.svg)
 
 ```asm
             LD      A,$00
@@ -936,28 +585,15 @@ Magic programming: Not required. The transfer bypasses the Magic Function Genera
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$01
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$01` (2 transfer positions). Row adjustment = `$4F`; destination counter starts at `$5100`.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$02
             OUT     ($7E),A     ; 3 rows - START
 ```
 
-![Transfer](images/reverse-transfer.svg)
+![Transfer and resulting memory](images/reverse-transfer.svg)
 
-The destination-counter row displacement is +$50: within-row displacement +1, followed by row adjustment +79 bytes.
+[Source memory detail](images/reverse-source.svg) · [Destination memory detail](images/reverse-destination.svg)
 
-In this mode the destination counter is the read counter. The source counter is the write counter.
-
-#### 4. Destination RAM
-
-![Destination RAM](images/reverse-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $D800: 15 40
@@ -969,26 +605,15 @@ $D804: FF E4
 
 Six consecutive bytes are copied from Work RAM at `$D800` to Work RAM at `$D900`. This is a general memory copy, with no graphics or Magic processing. The pixel colors illustrate packed data only; nothing is displayed.
 
-#### 1. Source RAM
+Source RAM:
 
-![Source RAM](images/workram-source.svg)
-
-Source bytes at `$D800`; row stride `$02`.
-
-```asm
-            ORG     $D800
-            DB      $15,$40
-            ORG     $D802
-            DB      $AB,$90
-            ORG     $D804
-            DB      $FF,$E4
+```text
+$D800: 15 40
+$D802: AB 90
+$D804: FF E4
 ```
 
-#### 2. Program the Pattern Board
-
-Magic programming: Not required. The transfer bypasses the Magic Function Generator.
-
-![Pattern Board PCB](images/workram-pcb.svg)
+![Pattern Board registers](images/workram-pcb.svg)
 
 ```asm
             LD      A,$00
@@ -1005,26 +630,15 @@ Magic programming: Not required. The transfer bypasses the Magic Function Genera
             OUT     ($7B),A     ; Row Adjustment
             LD      A,$05
             OUT     ($7D),A     ; Width Counter
-```
-
-Width counter = `$05` (6 transfer positions). Row adjustment = `$01`; destination counter starts at `$D900`. The six bytes form one PTB row, grouped into pairs in the diagrams for comparison with earlier examples.
-
-#### 3. Execute the Transfer
-
-```asm
             LD      A,$00
             OUT     ($7E),A     ; 1 row - START
 ```
 
-![Transfer](images/workram-transfer.svg)
+![Transfer and resulting memory](images/workram-transfer.svg)
 
-The PTB writes `$D900–$D905` consecutively. The final row adjustment advances the internal destination counter to `$D906`; it does not write another byte.
+[Source memory detail](images/workram-source.svg) · [Destination memory detail](images/workram-destination.svg)
 
-#### 4. Destination RAM
-
-![Destination RAM](images/workram-destination.svg)
-
-Expected bytes after transfer (other addresses unchanged):
+Expected destination:
 
 ```text
 $D900: 15 40
@@ -1032,24 +646,21 @@ $D902: AB 90
 $D904: FF E4
 ```
 
----
-
-
 ## 5. How DNA Used the Pattern Board
 
-The original Wizard of Wor disassembly contains five identified immediate writes to `PBSTAT` that implement the following transfer families. This is a static inventory, not a complete audit of every possible indirect I/O instruction.
+The [WoW disassembly](../../src/wow_disassembly.asm) contains five identified direct OUT instructions targeting PBSTAT. The following excerpts reproduce the ROM instructions with reconstructed labels and port symbols. Source addresses are CPU addresses, not file offsets. They show why the board exists: the game moves entire graphics regions with very little Z80 code.
 
 | Routine | PTB mode | Use |
 |---|---|---|
-| `Sys_Init` | `$22` | Clear display memory with constant source |
-| `printstr` | `$26`, `$16` | Expanded characters, with alternate orientation |
-| `Draw_Actor_Record` (`$0B92`) | `$0C`, `$1C`, `$2C`, `$3C` | Actor graphics with flush and orientation |
-| `Pattern_Board_Draw_Vertical_Line` (`$18A8`) | `$22` | Vertical lines |
-| `Pattern_Board_Blit_Rectangle` (`$191B`) | `$22` | Rectangle fills, including radar grid |
+| Sys_Init | `$22` | Screen clear |
+| printstr (`$0462`) | `$26` / `$16` | Expanded text |
+| Draw_Actor_Record (`$0B92`) | `$0C` / `$1C` / `$2C` / `$3C` | Actor graphics |
+| Pattern_Board_Draw_Vertical_Line (`$18A8`) | `$22` | Vertical lines |
+| Pattern_Board_Blit_Rectangle (`$191B`) | `$22` | Radar grid and rectangle fills |
 
-### Screen Clearing — `Sys_Init` (X1)
+### Screen Clearing — Sys_Init
 
-DNA clears the entire 320 × 204 display through the Magic window. Both expansion colors are zero, so the incoming source data does not matter. The PTB keeps its source address fixed and walks the screen forward. The routine does not even reload the source counter.
+The routine never loads the PTB source address. Instead it maps both monochrome expansion colors to zero, making the value read from memory irrelevant.
 
 ```asm
         xor     a
@@ -1069,51 +680,101 @@ DNA clears the entire 320 × 204 display through the Magic window. Both expansio
         out     (PBYHIGH),a
 ```
 
-The width counter is 79, the height counter 203, and the row adjustment 1: 16,320 writes to the visible framebuffer. The unused tail of graphics RAM is not included. The following Work RAM initialization in the original routine uses `LDIR`, not the PTB.
+The width counter `$4F` and height counter `$CB` give 80 × 204 = 16,320 writes. The row adjustment is one. Magic turns every byte into color index zero, clearing `$4000`–`$7FBF`. The following Work RAM clear uses LDIR instead.
 
-### Text Rendering — `printstr` ($0462)
+### Text Rendering — printstr (`$0462`)
 
-The font stores one monochrome byte per scanline. For each ten-row glyph, the PTB repeats the source byte twice, while Magic expands its two nibbles into eight two-bit pixels. DNA selects either forward or reversed traversal according to the cabinet orientation.
+The font contains ten monochrome bytes per glyph. Mode `$26` repeats each source byte twice and Magic `$08` expands it into eight pixels. C bit 7 selects the orientation. The alternate orientation reverses both axes: Magic flops the pixels while the PTB traverses the rectangle from bottom right.
 
-| Setting | Forward | Alternate orientation |
-|---|---|---|
+| Setting | Forward | Alternate |
+|---|---:|---:|
 | Magic | `$08` | `$48` |
 | PTB | `$26` | `$16` |
 | Row adjustment | `$4F` | `$B1` |
 | Width / height | `$01` / `$09` | `$01` / `$09` |
 
+The original code selects the PTB direction:
+
 ```asm
-        ld      a,$01
-        out     (PBXWIDE),a
-        ld      a,$09
-        out     (PBYHIGH),a
+        bit     7,c
+        ld      a,$26
+        jr      nz,L047D
+        xor     $30
+L047D:  out     (PBSTAT),a
 ```
 
-Two write positions per row produce eight pixels, and ten rows produce the complete character. The caller supplies expansion colors and the destination appropriate to the orientation.
+It reloads the source and destination for each glyph. The font lookup routine char2gfx returns the bitmap address in HL; the caller supplies the expansion colors. After the transfer, DE moves two bytes forward or backward to the next character.
 
-### Actor Graphics — $0B92
+### Actor Graphics — Draw_Actor_Record (`$0B92`)
 
-The actor renderer uses five packed source bytes per scanline (20 pixels) and eighteen rows. It programs width `$05` and height `$11`, so six write positions per row include the flush byte. The software selects destination direction from the descriptor's horizontal and vertical orientation bits. It uses Magic for the pixel-level flop and shift, and the PTB for byte-level traversal. This is a compact example of why the two devices work well together.
+This routine is particularly useful because the original program handles all four orientations with one setup sequence. HL points to a five-byte graphics descriptor:
 
-For a five-byte source row with flush, the destination row adjustment is based on five within-row steps: normal `$4B`, horizontal flop `$55`, vertical flip `$AB`, both `$B5`. The corresponding modes are `$2C`, `$0C`, `$3C`, `$1C`. The caller must choose the appropriate starting corner.
+| Offset | Meaning |
+|---:|---|
+| 0 | Magic control, with bit 7 also selecting vertical orientation |
+| 1–2 | Bitmap address, low then high |
+| 3–4 | Magic destination, low then high |
 
-### Vertical Lines — $18A8
+The bitmap occupies five source bytes per row and eighteen rows (20 × 18 pixels, 90 bytes). The PTB writes six positions per row: five bytes of data and the automatic flush.
 
-The vertical-line helper uses mode `$22`, a fixed source address (DE), destination HL, width counter `$01` and row adjustment `$4F`. C contains the height counter. It writes two bytes per row, not one; the caller chooses the source mask and Magic settings. With expansion enabled, the two writes expand the high and low nibbles of the same byte.
+The original direction and modulo calculation is:
 
 ```asm
-        ld      a,$4F
+        di
+        ld      a,(hl)
+        out     (MAGIC),a
+        ld      de,L0005       ; DE=$0005
+        bit     7,a
+        jr      z,L0B9F
+        set     4,d
+L0B9F:  bit     6,a
+        jr      nz,L0BA5
+        set     5,d
+L0BA5:  ld      a,d
+        or      $0C
+        out     (PBSTAT),a
+L0BAA:  bit     5,a
+        jr      z,L0BB0
+        ld      e,$FB         ; -5
+L0BB0:  bit     4,a
+        ld      a,$50
+        jr      z,L0BB8
+        ld      a,$B0         ; -80
+L0BB8:  add     a,e
+        ld      e,a
+```
+
+D builds the mode; E begins at +5 and changes to −5 for forward destination traversal. Adding +80 or −80 yields the row adjustment. The routine then reads the remaining descriptor bytes and programs the PTB:
+
+```asm
+        inc     hl
+        ld      a,(hl)
+        out     (PBLINADRL),a
+        inc     hl
+        ld      a,(hl)
+        out     (PBLINADRH),a
+        inc     hl
+        ld      a,(hl)
         out     (PBXMOD),a
-        ld      a,$01
+        inc     hl
+        ld      a,(hl)
+        out     (PBAREADRH),a
+        ld      a,e
+        out     (PBXMOD),a
+        ld      a,$05
         out     (PBXWIDE),a
-        ld      a,c
+        ld      a,$11
         out     (PBYHIGH),a
         ret
 ```
 
-### Reusing the Rectangle Helper — $191B
+The resulting modes and adjustments are those in the six-position orientation table. The routine does not calculate the destination corner; the descriptor supplies it. Magic control bits 1:0 provide sub-byte positioning.
 
-The helper at `$191B` begins by selecting mode `$22`. Its alternate entry at `$191F` leaves the mode selected by the caller. The following excerpt shows the alternate entry using the existing DNA port symbols:
+### Vertical Lines and Rectangle Fills (`$18A8` / `$191B`)
+
+The vertical-line helper uses `$22` with DE as the fixed source, HL as destination and C as height counter. It programs width `$01` (two writes) and adjustment `$4F`. With expansion enabled, those writes produce the eight pixels from the two nibbles of a single source byte.
+
+The rectangle helper has two entries. `$191B` selects mode `$22`; `$191F` leaves mode selection to the caller. DE = source, HL = destination, B = width counter, C = height counter.
 
 ```asm
         ld      a,e
@@ -1134,34 +795,43 @@ The helper at `$191B` begins by selecting mode `$22`. Its alternate entry at `$1
         ret
 ```
 
-DE is the source, HL the destination, B the width counter and C the height counter. The helper uses forward 80-byte-stride addressing; use explicit register programming for other row directions. The radar builder calls the helper repeatedly to draw its fixed layout. The same code can be reused by a new program without assembling the original ROM's source.
-
-## 6. Inside MAME
-
-MAME 0.289 provides a useful executable description of the hardware. `astrocde.cpp` defines the memory and port maps, while `astrocde_v.cpp` implements PTB and Magic behavior. In the PTB write handler, register offset 6 (port `$7E`) stores the height and invokes `execute_blit()` synchronously.
-
-The blit loop performs one read and one write per transfer position, except that a flush substitutes zero for the read. The read and write use the CPU's program address space. Consequently the PTB does not call Magic directly; the address map dispatches the write.
-
-![Direct Graphics RAM transfer](images/mame-direct.svg)
-
-A write to `$5100` reaches the shared video RAM directly. A write to `$1100` invokes `astrocade_funcgen_w()`. For ordinary Magic operations, that handler transforms the data and writes to `$4000 + offset` before returning to the PTB loop. In rotation mode the first four writes instead accumulate the tile and return without writing graphics RAM.
-
-![Magic transfer with nested memory write](images/mame-magic.svg)
-
-The relevant MAME call sites are `space.read_byte(busaddr)` and `space.write_byte(busaddr, busdata)`. Magic's final write is `space.write_byte(0x4000 + offset, data)`. These are ordinary address-space accesses; no explicit call from `execute_blit()` to `astrocade_funcgen_w()` is required.
-
-MAME charges four CPU cycles per transfer position, including flush positions, and deducts the accumulated count with `adjust_icount(-cycles)` at completion. It does not simulate every individual electrical bus transition. For comparison, Z80 `LDIR` takes 21 T-states per repeated byte and 16 for the final byte. PTB register setup adds overhead, so the advantage depends on block size and what other processing the transfer replaces. Treat this as a model-based comparison, not a measured board benchmark.
-
-## 7. Practical Programming
-
-### Cross-ROM Calls
-
-Zmac v1.3 can assemble a program spread across multiple ROM regions. Existing ROM routines can be called using their addresses, without their source. For example, the following snippet assumes the display is initialized, the source bytes are available at `$D800`, and the original X2 and X3 ROMs are installed:
+Draw_Radar_Grid uses this helper with Magic expansion, the fixed source pattern at `$1937` and different rectangle sizes and expansion colors. Here is the first pair of rectangles in that routine:
 
 ```asm
-PTB_SETUP   EQU     $191F
-DRAW_MARKER EQU     $27B5
+        ld      a,$08
+        out     (MAGIC),a
+        ld      de,Vertical_Line_Source_Pattern
+        ld      a,$04
+        out     (XPAND),a
+        ld      bc,L1107
+        ld      hl,L3522
+        call    Pattern_Board_Blit_Rectangle
+        ld      hl,$3D42
+        call    Pattern_Board_Blit_Rectangle
+```
 
+The source pattern starts with `$FF`. Expansion `$04` maps set bits to color index 1. BC=`$1107` describes 18 destination bytes (72 pixels) by eight scanlines. Only HL changes between the two calls. In both cases the rectangle helper holds the source address and steps the destination. The `$191F` entry is also usable for an ordinary forward bitmap transfer.
+
+## 6. Practical Programming
+
+### Pixel Coordinates
+
+For a normal, unflopped pattern at pixel (X,Y):
+
+```text
+Magic address = Y * $50 + (X >> 2)
+Magic shift   = X & $03
+```
+
+X ranges from 0–319 and therefore needs nine bits. The low two bits select the shift; use the full X coordinate to calculate the byte address. Select the appropriate destination corner for reversed traversal. When shifting a packed pattern, allow an extra destination byte for flush and ensure the entire rectangle stays inside the screen.
+
+For a destination rectangle with top-left byte address M, W write positions and H rows, the other starting addresses are M + W − 1 (flop), M + (H − 1) × `$50` (flip), and M + (H − 1) × `$50` + W − 1 (both). W includes the flush position if enabled. These are byte-rectangle corners, not a substitute for choosing the correct pixel anchor when the pattern is shifted.
+
+For example, pixel (101, 20) gives byte address `$0659` and shift 1. A two-byte-wide source shifted one pixel right needs three write positions, width counter `$02` and adjustment `$4E`. Choose Magic `$01` and PTB `$2C` instead of storing a padding byte in every row.
+
+A forward transfer using the original ROM helper at `$191F` can be as simple as:
+
+```asm
         xor     a
         out     ($0C),a
         ld      a,$24
@@ -1169,47 +839,20 @@ DRAW_MARKER EQU     $27B5
         ld      de,$D800
         ld      hl,$1100
         ld      bc,$0102
-        call    PTB_SETUP
-
-        ld      hl,$5104
-        ld      c,$FF
-        call    DRAW_MARKER
+        call    $191F
 ```
 
-The first call copies the six-byte example into three scanlines. The second calls the original X3 radar marker routine, which writes four consecutive scanlines at an 80-byte stride, producing a 4 × 4 pixel mark. It changes B, DE and HL. These snippets assume a valid stack and initialized hardware; they are not complete boot ROMs.
+This constructed call uses the original X2 routine and copies two bytes per row for three rows through Magic. It assumes an initialized display, a valid stack and the six source bytes already in RAM.
 
-For a program using X1 and X4, place startup at `ORG $0000` and the second region at `ORG $3000`. A byte at `$0FFF` and `$3FFF` ensures the ROM boundaries are represented. An `ORG` gap in the demonstrated Zmac v1.3 workflow is zero-filled; `DB $FF` at the end is an end marker, not a way to fill the entire gap with `$FF`. Preserve original ROMs and replace only the intended files in a separate test ZIP.
+## Appendix — MAME Implementation
 
-```sh
-zmac demo.asm
-dd if=demo.bin of=wow.x1 bs=4096 skip=0 count=1
-dd if=demo.bin of=wow.x4 bs=4096 skip=3 count=1
-```
+The WoW address map in astrocde.cpp routes writes at `$0000`–`$3FFF` to astrocade_funcgen_w and writes at `$4000`–`$7FFF` directly to graphics RAM. In astrocde_v.cpp, writing `$7E` invokes execute_blit synchronously. It reads and writes the CPU's program address space; the address map selects Magic where appropriate.
 
-On Windows PowerShell, the same extraction is:
+![Direct graphics RAM transfer](images/mame-direct.svg)
 
-```powershell
-zmac demo.asm
-$rom = [IO.File]::ReadAllBytes("$PWD\demo.bin")
-[IO.File]::WriteAllBytes("$PWD\wow.x1", [byte[]]$rom[0..4095])
-[IO.File]::WriteAllBytes("$PWD\wow.x4", [byte[]]$rom[12288..16383])
-```
+![Magic transfer](images/mame-magic.svg)
 
-### Watchdog
-
-Reading port `$10` also services the watchdog. A standalone diagnostic can hold its finished display by repeatedly reading this port:
-
-```asm
-COINPORT EQU $10
-hold:   in      a,(COINPORT)
-        jr      hold
-```
-
-In the original game, `Service_Main_Frame_Work` at `$09D1` reads this port to check the tilt switch. The VRAM diagnostic also deliberately reads it while preserving AF using `EX AF,AF'` around the read. For a larger program, service the watchdog during regular processing and long operations. A periodic interrupt that always services it can mask a stalled foreground loop.
-
-### Beyond Graphics
-
-The PTB can copy or fill ordinary Work RAM because it uses the shared memory bus. A direct Work RAM write does not invoke Magic. To transform packed data using Magic and retrieve the result in Work RAM, a program could use a reserved Graphics RAM area as scratch space, then copy the transformed bytes back. This is a potential application, not a qualified performance improvement. Avoid visible display areas, stack and existing game allocations.
+MAME charges four CPU cycles per transfer position (including flush), compared with 21 T-states per repeated byte for Z80 LDIR and 16 for its last byte. PTB setup adds overhead. This is a comparison of emulator timing, not a measured physical-board benchmark.
 
 ## References
 
@@ -1217,5 +860,3 @@ The PTB can copy or fill ordinary Work RAM because it uses the shared memory bus
 - [Bally System Description](https://ballyalley.com/ml/ml_docs/Bally_System_Description-Searchable.pdf), original system and Magic graphics documentation.
 - [Wizard of Wor disassembly](https://github.com/astrocadester/WizardOfWor/blob/main/src/wow_disassembly.asm), original DNA software with reconstructed labels.
 - MAME 0.289: [address maps](https://github.com/mamedev/mame/blob/mame0289/src/mame/bally/astrocde.cpp) and [Pattern Board / Magic implementation](https://github.com/mamedev/mame/blob/mame0289/src/mame/bally/astrocde_v.cpp).
-
-

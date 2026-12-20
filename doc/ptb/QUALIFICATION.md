@@ -1,31 +1,57 @@
-# Wizard of Wor Lab — PTB Qualification
+# PTB Qualification
 
-## Qualification session
+## Status
 
-Launch from the WizardOfWor repository root:
+| Check | Result |
+|---|---|
+| WoW routine excerpts and port sequences | Checked against the repository disassembly |
+| Register semantics | Checked against MAME 0.289 executable logic |
+| Ten illustrated transfers | All ten expected memory results reproduced by an independent calculation |
+| Native Z80 execution in MAME | Pending — test runner supplied, MAME unavailable in the editing environment |
+| Physical Pattern Board | Pending |
 
-```sh
+The illustrated examples are constructed test cases, not ROM routines. The calculated results do not constitute runtime qualification. The guide remains a draft until the native run is recorded.
+
+## Run the ten examples
+
+From the repository root, using the normal original or reconstructed WoW ROM set and MAME 0.289:
+
+```bash
+set -o pipefail
+mame wow -rompath roms -window -nothrottle -seconds_to_run 15 \
+  -autoboot_script doc/ptb/qualify.lua 2>&1 | tee /tmp/ptb-qualification.log
+grep -Fx '[PTB] RESULT 10/10 PASS' /tmp/ptb-qualification.log
+```
+
+If using the original archive in `roms/original`, set the appropriate ROM path for the working MAME installation. Use a dedicated emulator session, not a running game or Lab session.
+
+The script waits for the game to initialize, then loads a small Z80 program into Work RAM at $D400. It runs the exact LD A / OUT sequences from the guide; Lua initializes source bytes and checks results but does not perform the transfers. No ROM is patched. The program disables interrupts and services the watchdog while waiting for the next test.
+
+For each case the runner:
+
+- Initializes all 16 KB of Graphics RAM and $D800–$D9FF to a sentinel, then loads source data.
+- Captures actual Z80 I/O writes to $0C, $19 and $78–$7E, including both $7B writes.
+- Checks every byte in those two memory ranges, including source and guard bytes.
+- Prints observed port writes and destination bytes, then PASS or FAIL.
+
+A missing final summary is **not** a pass. Retain the log, MAME version and the ROM identity.
+
+## Native DNA routines
+
+The exact setup of Sys_Init, printstr, Draw_Actor_Record, the vertical line helper and the rectangle helper was checked statically against the WoW disassembly. The guide's actor orientation values agree with the ROM's modulo calculation.
+
+For further runtime tracing, use the existing WoW Lab Sprite Browser with its Magic trace and I/O probe:
+
+```bash
 mame wow -rompath roms -console -window \
   -autoboot_script tools/Lua/wow_lab/wow_lab.lua
 ```
 
-First exercise the existing Sprite Browser: normal, shifts 1–3, horizontal flop, vertical flip, both, OR/XOR and reset. Capture MAGIC TRACE records and actual port writes ($0C, $19, $78–$7E) through the shared Astrocade probe. Compare with original Draw_Actor_Record at $0B92. Then qualify the ten illustrated operations using a dedicated native Z80 test module (not yet implemented).
+Exercise the four orientations, shifts 1–3 and XOR erasure. Compare the actual $0C and $78–$7E writes with Draw_Actor_Record at $0B92. The guide's constructed call to the original $191F entry also needs a separate run if presented as a tested program.
 
-## Test 10 — Work RAM Transfer
+## Before publication
 
-- [ ] Reserve nonoverlapping six-byte source/destination buffers and guard bytes in the dedicated module's RAM map. Documentation uses $D800 and $D900; do not overwrite the existing Sprite Browser's allocations.
-- [ ] Initialize source to `15 40 AB 90 FF E4`; destination to a sentinel such as $A5.
-- [ ] Execute native OUT sequence: $78=00, $79=D8, $7A=24, $7B=00, $7C=D9, $7B=01, $7D=05, $7E=00 (adjust address bytes if relocated).
-- [ ] Capture actual I/O writes in order, including both $7B writes.
-- [ ] Verify all six destination bytes exactly match source; verify source and adjacent guard bytes unchanged.
-- [ ] Verify graphics RAM unchanged across the isolated transfer, excluding unrelated rendering/interrupt activity. No Magic or expansion register writes are needed.
-- [ ] Record PASS/FAIL and actual bytes; compare against the documentation.
-
-Optional follow-up: compare PTB transfer timing with LDIR for larger safe buffers; separately test Magic-window scratch processing and readback. Neither is required for Test 10.
-
-## Publication checks
-
-- Verify each of the ten modes in native Z80/MAME and on hardware where available.
-- Compare expected and actual RAM bytes and guard bytes; capture port traces.
-- Confirm physical board details against schematics before claiming electrical timing.
-- Assemble cross-ROM example with Zmac v1.3 before describing it as tested.
+- [ ] Record a 10/10 native MAME pass and preserve the actual port/byte log.
+- [ ] Trace the original sprite and font routines.
+- [ ] Cross-check board behavior against the Card Rack System Manual; qualify on physical hardware when available.
+- [ ] Keep emulator timing estimates distinct from hardware measurements.
