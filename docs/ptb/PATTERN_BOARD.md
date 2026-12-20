@@ -127,7 +127,7 @@ D5 selects increment or decrement within a row. The counter does not move after 
 
 ### Bitmap Orientation
 
-[Interactive PTB orientation](orientation.html) (open locally in a browser).
+[Interactive PTB orientation](orientation.html) (HTML companion; open in a browser from the guide folder). The static diagram below also works without the companion file.
 
 ![PTB orientation diagram](images/orientation.svg)
 
@@ -844,6 +844,67 @@ A forward transfer using the original ROM helper at `$191F` can be as simple as:
 
 This constructed call uses the original X2 routine and copies two bytes per row for three rows through Magic. It assumes an initialized display, a valid stack and the six source bytes already in RAM.
 
+### Quick Reference
+
+#### PTB port sequence
+
+| Port | Function |
+|---|---|
+| `$78` | Source low |
+| `$79` | Source high |
+| `$7A` | PBSTAT; clears destination low |
+| `$7B` | Destination low (first write) |
+| `$7C` | Destination high |
+| `$7B` | Row adjustment (second write) |
+| `$7D` | Width counter |
+| `$7E` | Height counter; starts transfer |
+
+#### PBSTAT — `$7A`
+
+| Mask | Set bit |
+|---|---|
+| `$01` | Reverse bus transfer |
+| `$02` | Repeat source byte if D2 set |
+| `$04` | Advance source |
+| `$08` | Substitute zero at row end |
+| `$10` | Row offset minus 256 |
+| `$20` | Increment destination (otherwise decrement) |
+| `$C0` | Unused |
+
+#### MAGIC — `$0C`
+
+| Mask | Function |
+|---|---|
+| `$03` | Shift 0–3 pixels |
+| `$04` | Rotate 4 × 4 tile |
+| `$08` | Expand monochrome data |
+| `$10` | OR |
+| `$20` | XOR |
+| `$40` | Flop pixels within byte |
+| `$80` | No independent vertical flip in MAME |
+
+With neither OR nor XOR: plop. XPAND (`$19`): bits 1:0 select color for zero; 3:2 select color for one.
+
+#### Common modes
+
+| PBSTAT | Operation |
+|---|---|
+| `$24` | Forward copy |
+| `$20/$22` | Fixed-source fill |
+| `$26` | Repeat source; expansion with MAGIC `$08` |
+| `$04` | Flop with MAGIC `$40` |
+| `$2C` | Forward copy with flush |
+| `$0C` | Flop with flush; MAGIC `$40` + shift |
+| `$34/$14` | Flip / both (flop requires MAGIC `$40`) |
+| `$3C/$1C` | Flip / both with flush |
+| `$25` | Screen readback |
+
+**Counters:** width = write positions − 1; height = rows − 1. Flush consumes one write position with no source advancement.
+
+**Row adjustment:** V − (H × B), with V = ±80, H = ±1, B = width counter. Encode negative offsets modulo 256 and set D4.
+
+**Addresses:** `$0000–$3FFF` Magic writes; `$4000–$7FFF` direct graphics writes. Hi-res stride `$50`; four pixels per byte.
+
 ## Appendix — MAME Implementation
 
 The WoW address map in astrocde.cpp routes writes at `$0000`–`$3FFF` to astrocade_funcgen_w and writes at `$4000`–`$7FFF` directly to graphics RAM. In astrocde_v.cpp, writing `$7E` invokes execute_blit synchronously. It reads and writes the CPU's program address space; the address map selects Magic where appropriate.
@@ -860,3 +921,4 @@ MAME charges four CPU cycles per transfer position (including flush), compared w
 - [Bally System Description](https://ballyalley.com/ml/ml_docs/Bally_System_Description-Searchable.pdf), original system and Magic graphics documentation.
 - [Wizard of Wor disassembly](https://github.com/astrocadester/WizardOfWor/blob/main/src/wow_disassembly.asm), original DNA software with reconstructed labels.
 - MAME 0.289: [address maps](https://github.com/mamedev/mame/blob/mame0289/src/mame/bally/astrocde.cpp) and [Pattern Board / Magic implementation](https://github.com/mamedev/mame/blob/mame0289/src/mame/bally/astrocde_v.cpp).
+
