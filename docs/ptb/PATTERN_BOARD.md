@@ -1,34 +1,52 @@
-# The Astrocade Pattern Transfer Board
+# Astrocade Pattern Transfer Board
+
+v20261220 · [github.com/astrocadester](https://github.com/astrocadester)
 
 The Pattern Transfer Board (PTB) takes over the Z80 memory bus to transfer blocks of data. Working with the Magic Function Generator, it can copy, fill, shift, flop and expand graphics as they are written to display memory.
 
 Wizard of Wor's 320 × 204 display occupies 16,320 bytes, four times the home Astrocade's 160 × 102 display. This guide uses WoW's high-resolution arcade hardware, with examples derived from the register behavior and excerpts from the original DNA program. Hexadecimal values use the `$` prefix.
 
-## Quick Reference
+## Astrocade Pattern Transfer Board - Quick Reference
 
-### PTB port sequence
+v20261220 · [github.com/astrocadester](https://github.com/astrocadester)
 
-| Port | Function |
-|---|---|
-| `$78` | Source low |
-| `$79` | Source high |
-| `$7A` | PBSTAT; clears destination low |
-| `$7B` | Destination low (first write) |
-| `$7C` | Destination high |
-| `$7B` | Row adjustment (second write) |
-| `$7D` | Width counter |
-| `$7E` | Height counter; starts transfer |
+### Modes
+
+| Operation | PTB | Flush | MAGIC | Start | Row adj.¹ |
+|---|---|---|---|---|---|
+| Normal | `$24` | `$2C` | `$00` | Upper left | `$4B` |
+| Flop | `$04` | `$0C` | `$40` | Upper right | `$55` |
+| Flip | `$34` | `$3C` | `$00` | Lower left | `$AB` |
+| Flip & Flop | `$14` | `$1C` | `$40` | Lower right | `$B5` |
+| Constant Source | `$20/$22` | — | Varies | Upper left | — |
+| Source Repetition | `$26` | — | `$08` for expansion | Upper left | — |
+| Screen Readback | `$25` | — | — | Screen upper left | — |
+
+¹ Row adjustment examples assume six destination write positions per scanline (width counter `$05`). MAGIC values are for plop with zero shift; direct RAM transfers bypass Magic. A dash indicates no value listed.
+
+### PTB Port Sequence
+
+| Port | Register | Function |
+|---|---|---|
+| `$78` | `PBLINADRL` | Source low |
+| `$79` | `PBLINADRH` | Source high |
+| `$7A` | `PBSTAT` | Mode |
+| `$7B` | `PBXMOD` | Destination low |
+| `$7C` | `PBAREADRH` | Destination high |
+| `$7B` | `PBXMOD` | Row adjustment |
+| `$7D` | `PBXWIDE` | Width |
+| `$7E` | `PBYHIGH` | Height / Start |
 
 ### PBSTAT — `$7A`
 
-| Mask | Set bit |
+| Mask | Function when set |
 |---|---|
 | `$01` | Reverse bus transfer |
-| `$02` | Repeat source byte if D2 set |
-| `$04` | Advance source |
-| `$08` | Substitute zero at row end |
+| `$02` | Repeat source if D2 set |
+| `$04` | Advance source (clear: hold) |
+| `$08` | Flush |
 | `$10` | Row offset minus 256 |
-| `$20` | Increment destination (otherwise decrement) |
+| `$20` | Increment destination (clear: decrement) |
 | `$C0` | Unused |
 
 ### MAGIC — `$0C`
@@ -41,29 +59,32 @@ Wizard of Wor's 320 × 204 display occupies 16,320 bytes, four times the home As
 | `$10` | OR |
 | `$20` | XOR |
 | `$40` | Flop pixels within byte |
-| `$80` | Ignored by MAME Magic; WoW actor orientation flag |
+| `$80` | WoW software orientation flag² |
 
-OR and XOR clear: plop. XPAND (`$19`): bits 1:0 select color for zero; 3:2 select color for one.
+### XPAND — `$19`
 
-### Common modes
-
-| PBSTAT | Operation |
+| Mask | Function |
 |---|---|
-| `$24` | Forward copy |
-| `$20/$22` | Fixed-source fill |
-| `$26` | Repeat source; expansion with MAGIC `$08` |
-| `$04` | Flop with MAGIC `$40` |
-| `$2C` | Forward copy with flush |
-| `$0C` | Flop with flush; MAGIC `$40` + shift |
-| `$34/$14` | Flip / both axes (both: MAGIC `$40`) |
-| `$3C/$1C` | Flip / both axes with flush (both: MAGIC `$40`) |
-| `$25` | Screen readback |
+| `$03` | Color for zero (bits 1:0) |
+| `$0C` | Color for one (bits 3:2) |
 
-**Counters:** width = write positions − 1; height = rows − 1. Flush consumes one write position with no source advancement.
+### Screen Geometry
 
-**Row adjustment:** V − (H × B). V = row stride (+80 down, −80 up); H = byte direction (+1 right, −1 left); B = width counter. Encode negative offsets modulo 256 and set D4.
+| Parameter | Value |
+|---|---|
+| Resolution | 320 × 204 |
+| Row stride / Pixels per byte | `$50` bytes / 4 |
+| Magic writes | `$0000–$3FFF` |
+| Graphics RAM | `$4000–$7FFF` |
 
-**Addresses:** `$0000–$3FFF` Magic writes; `$4000–$7FFF` direct graphics writes. Hi-res stride `$50`; four pixels per byte.
+### Notes
+
+- **Counters:** Width = write positions − 1; height = rows − 1. Flush uses one additional write position and holds the source counter.
+- **Row adjustment:** V − (H × B). V = row stride (+80 down, −80 up); H = byte direction (+1 right, −1 left); B = width counter. For negative offsets, encode modulo 256 and set PBSTAT D4.
+- **Pixel coordinates:** Magic address = Y × 80 + (X >> 2); shift = X & 3 (normal orientation). X requires nine bits.
+- **Programming:** Writing PBSTAT clears destination low. Write PBXMOD twice in the sequence shown. Writing PBYHIGH starts the transfer.
+- **Magic:** Clear OR and XOR for plop. ² MAME Magic ignores D7; WoW uses it as a software flag for vertical orientation.
+- **Original DNA routines:** `$0462` text; `$0B92` actor graphics; `$18A8` vertical line; `$191B` fixed-source rectangle; `$191F` rectangle setup (caller selects mode).
 
 ## 1. Hardware Architecture
 
