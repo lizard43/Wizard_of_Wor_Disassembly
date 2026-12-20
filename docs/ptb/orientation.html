@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Interactive PTB Orientation</title>
+<style>body{font:16px system-ui,sans-serif;max-width:620px;margin:32px auto;padding:0 16px;color:#222}h1{font-size:22px}label{display:inline-block;margin:0 15px 10px 0}svg{width:100%;display:block}dl{display:grid;grid-template-columns:1fr 1fr;gap:12px}dt{font-size:13px;color:#555}dd{margin:2px 0;font:24px monospace}pre{background:#eee;padding:16px;overflow:auto}button{padding:10px 16px}small{color:#555}</style>
+<h1>Interactive PTB Orientation</h1>
+<label><input type="checkbox" id="h"> Horizontal flop</label><label><input type="checkbox" id="v"> Vertical flip</label><label><input type="checkbox" id="f"> Flush</label>
+<svg id="pattern" viewBox="0 0 320 130" role="img" aria-label="Bitmap orientation"></svg>
+<small>Illustrated orientation of the six-byte, three-row source pattern. White dot marks the starting corner of the graphics region. With flush, an additional zero transfer occurs after each source row; the extra four black pixels show the flush byte (shift is disabled in this demo).</small>
+<dl id="values"></dl><svg id="bits" viewBox="0 0 320 50"></svg>
+<button id="copy">Copy control setup</button><pre id="code"></pre>
+<script>
+const $=id=>document.getElementById(id), hex=x=>'$'+(x&255).toString(16).toUpperCase().padStart(2,'0');
+function render(){const h=$('h').checked,v=$('v').checked,f=$('f').checked,mode=4+(h?0:32)+(v?16:0)+(f?8:0),w=5+(f?1:0),adj=(v?-80:80)-(h?-w:w),magic=h?64:0;
+let s='<rect x="24" y="12" width="272" height="106" rx="3" fill="#111111"/>';
+const colors=['#111111','#3266ce','#e0c600','#ef3845'];
+const rows=[[3,0,2,0,1,0],[0,1,0,3,0,2],[3,2,0,0,1,1]];
+const n=f?7:6, cell=216/(n*4), left=52;
+rows.forEach((row,y)=>{let bytes=f?[...row,0]:[...row]; if(h)bytes.reverse(); bytes.forEach((a,x)=>{for(let px=0;px<4;px++)s+=`<rect x="${left+(x*4+px)*cell}" y="${26+(v?2-y:y)*26}" width="${cell}" height="26" fill="${colors[a]}" stroke="#888888" stroke-width=".3"/>`;s+=`<rect x="${left+x*4*cell}" y="${26+(v?2-y:y)*26}" width="${4*cell}" height="26" fill="none" stroke="#aaa" stroke-width=".6"/>`;});});
+s+=`<path d="${h?'M268 17 H52 l7 -4 m-7 4 l7 4':'M52 17 H268 l-7 -4 m7 4 l-7 4'}" stroke="#aaaaaa" fill="none" stroke-width="1.5"/><path d="${v?'M285 104 V26 l-4 7 m4 -7 l4 7':'M285 26 V104 l-4 -7 m4 7 l4 -7'}" stroke="#aaaaaa" fill="none" stroke-width="1.5"/><circle cx="${h?268-2*cell:52+2*cell}" cy="${v?91:39}" r="3" fill="white"/>`;$('pattern').innerHTML=s;
+$('values').innerHTML=[['PTB control ($7A)',mode],['Magic control ($0C)',magic],['Width counter ($7D)',w],['Row adjustment ($7B)',adj]].map(([n,a])=>`<div><dt>${n}</dt><dd>${hex(a)}</dd></div>`).join('');
+$('bits').innerHTML=[7,6,5,4,3,2,1,0].map((b,i)=>`<text x="${i*40+20}" y="10" text-anchor="middle" font-size="10">D${b}</text><rect x="${i*40+2}" y="17" width="36" height="30" rx="3" fill="${mode&(1<<b)?'#4285e5':'#eeeeee'}" stroke="#888888"/><text x="${i*40+20}" y="37" text-anchor="middle" font-size="14" fill="${mode&(1<<b)?'white':'#222222'}">${(mode>>b)&1}</text>`).join('');
+$('code').textContent=`LD      A,${hex(magic)}\nOUT     ($0C),A\nLD      A,${hex(mode)}\nOUT     ($7A),A\n; After loading source and destination addresses:\nLD      A,${hex(adj)}\nOUT     ($7B),A\nLD      A,${hex(w)}\nOUT     ($7D),A\nLD      A,$02\nOUT     ($7E),A`;}
+for(const id of ['h','v','f'])$(id).addEventListener('change',render);$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('code').textContent)}catch(e){const r=document.createRange();r.selectNodeContents($('code'));getSelection().removeAllRanges();getSelection().addRange(r)}};render();
+</script></html>

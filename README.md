@@ -93,12 +93,13 @@ numeric address can reach different hardware.
 | `$50-$57` | OUT | Secondary sound-generator registers |
 | `$58` | OUT | Secondary eight-register sound block transfer |
 | `$5B` | OUT | Protected-RAM write enable; output `$A5` before each protected write |
-| `$78-$7E` | OUT / status | Pattern-board source, destination, mode, width, height, and status registers |
+| `$78-$7E` | OUT | Pattern-board source, destination, mode, row adjustment, width and height |
 
-The Magic register at `$0C` selects rotation, expansion, OR, XOR, horizontal
-flop, and vertical flip behavior for writes through `$0000-$3FFF`. The pattern
-board provides a second graphics path for rectangular copies and fills. It uses
-ports `$78-$7E` for source, destination, mode, dimensions, and transfer state.
+The Magic register at `$0C` controls pixel shifting, rotation, expansion, OR, XOR
+and pixel flopping for writes through `$0000-$3FFF`. The Pattern Transfer Board
+uses ports `$78-$7E` for rectangular transfers, including reversed destination
+traversal for vertical flipping. See the [PTB programming guide](docs/ptb/PATTERN_BOARD.md)
+and [MAME tests](tools/Lua/ptb/README.md).
 
 ## Cabinet controls and language option
 
