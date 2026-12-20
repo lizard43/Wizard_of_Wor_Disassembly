@@ -1,8 +1,69 @@
 # The Astrocade Pattern Transfer Board
 
-The Pattern Transfer Board (PTB) transfers blocks of memory without the Z80 executing a load and store for every byte. Used with the Magic Function Generator, it can copy, fill, shift, flop and expand graphics as they are written to display memory.
+The Pattern Transfer Board (PTB) takes over the Z80 memory bus to transfer blocks of data. Working with the Magic Function Generator, it can copy, fill, shift, flop and expand graphics as they are written to display memory.
 
 Wizard of Wor's 320 × 204 display occupies 16,320 bytes, four times the home Astrocade's 160 × 102 display. This guide uses WoW's high-resolution arcade hardware, with examples derived from the register behavior and excerpts from the original DNA program. Hexadecimal values use the `$` prefix.
+
+## Quick Reference
+
+### PTB port sequence
+
+| Port | Function |
+|---|---|
+| `$78` | Source low |
+| `$79` | Source high |
+| `$7A` | PBSTAT; clears destination low |
+| `$7B` | Destination low (first write) |
+| `$7C` | Destination high |
+| `$7B` | Row adjustment (second write) |
+| `$7D` | Width counter |
+| `$7E` | Height counter; starts transfer |
+
+### PBSTAT — `$7A`
+
+| Mask | Set bit |
+|---|---|
+| `$01` | Reverse bus transfer |
+| `$02` | Repeat source byte if D2 set |
+| `$04` | Advance source |
+| `$08` | Substitute zero at row end |
+| `$10` | Row offset minus 256 |
+| `$20` | Increment destination (otherwise decrement) |
+| `$C0` | Unused |
+
+### MAGIC — `$0C`
+
+| Mask | Function |
+|---|---|
+| `$03` | Shift 0–3 pixels (left with flop) |
+| `$04` | Rotate 4 × 4 tile |
+| `$08` | Expand monochrome data |
+| `$10` | OR |
+| `$20` | XOR |
+| `$40` | Flop pixels within byte |
+| `$80` | Ignored by MAME Magic; WoW actor orientation flag |
+
+OR and XOR clear: plop. XPAND (`$19`): bits 1:0 select color for zero; 3:2 select color for one.
+
+### Common modes
+
+| PBSTAT | Operation |
+|---|---|
+| `$24` | Forward copy |
+| `$20/$22` | Fixed-source fill |
+| `$26` | Repeat source; expansion with MAGIC `$08` |
+| `$04` | Flop with MAGIC `$40` |
+| `$2C` | Forward copy with flush |
+| `$0C` | Flop with flush; MAGIC `$40` + shift |
+| `$34/$14` | Flip / both axes (both: MAGIC `$40`) |
+| `$3C/$1C` | Flip / both axes with flush (both: MAGIC `$40`) |
+| `$25` | Screen readback |
+
+**Counters:** width = write positions − 1; height = rows − 1. Flush consumes one write position with no source advancement.
+
+**Row adjustment:** V − (H × B). V = row stride (+80 down, −80 up); H = byte direction (+1 right, −1 left); B = width counter. Encode negative offsets modulo 256 and set D4.
+
+**Addresses:** `$0000–$3FFF` Magic writes; `$4000–$7FFF` direct graphics writes. Hi-res stride `$50`; four pixels per byte.
 
 ## 1. Hardware Architecture
 
@@ -24,8 +85,6 @@ Four two-bit pixels occupy each byte, leftmost in bits 7–6. One scanline occup
 
 ![Conceptual timing of a Magic write](images/bus-timing.svg)
 
-The diagrams show functional bus connections, not pin-level electrical timing.
-
 ## 2. Programming the Pattern Board
 
 | Port | WoW symbol | Function |
@@ -38,7 +97,7 @@ The diagrams show functional bus connections, not pin-level electrical timing.
 | `$7D` | `PBXWIDE` | Width counter (positions minus one) |
 | `$7E` | `PBYHIGH` | Height counter (rows minus one); starts transfer |
 
-These symbols are those used in our WoW disassembly. Port `$7B` is written twice: first for the destination low byte, then for the row adjustment. Port `$7A` clears the destination low byte, so select the mode before loading the destination. Writing `$7E` starts the transfer.
+The port symbols follow the WoW disassembly. Port `$7B` is written twice: first for the destination low byte, then for the row adjustment. Port `$7A` clears the destination low byte, so select the mode before loading the destination. Writing `$7E` starts the transfer.
 
 ### Programming Sequence
 Example: copy six bytes per row for three rows from `$D800` to `$5100` (direct graphics RAM). Load the 18 source bytes first.
@@ -64,7 +123,7 @@ Example: copy six bytes per row for three rows from `$D800` to `$5100` (direct g
 
 ![Programming a six-byte, three-row transfer](images/programming-pcb.svg)
 
-Width = 6 − 1 = `$05`; height = 3 − 1 = `$02`; row adjustment = `$50` − `$05` = `$4B`. The final byte of a row does not advance the destination counter, so subtract the width counter, not the number of transferred bytes.
+Width = 6 − 1 = `$05`; height = 3 − 1 = `$02`; row adjustment = `$50` − `$05` = `$4B`. The destination counter advances between writes and holds its position at the end of the row. Subtract the width counter from the scanline stride.
 
 ### Control Mode Register
 
@@ -81,35 +140,33 @@ Width = 6 − 1 = `$05`; height = 3 − 1 = `$02`; row adjustment = `$50` − `$
 | D6 | `$40` | Unused | Unused |
 | D7 | `$80` | Unused | Unused |
 
-The definitions follow the executable logic of MAME 0.289; the introductory D4/D5 comments in its source are reversed relative to that logic.
-
 ### D0 — Transfer Direction (`$01`)
 
 ![D0 transfer direction](images/d0-direction.svg)
 
-D0 exchanges the read and write roles of the two counters; it does not reverse pixel order. Compare modes `$24` and `$25`.
+D0 exchanges the read and write roles of the two counters. Mode `$24` copies source to destination; `$25` copies destination to source. Pixel order is preserved.
 
 ### D1 — Source Byte Repetition (`$02`)
 
 ![D1 source byte repetition](images/d1-repeat.svg)
 
-With D2 set, D1 advances the source after every second transfer rather than every transfer. This supplies the same monochrome byte twice to Magic expansion. The repetition phase starts at the beginning of a transfer and carries across rows, including flush positions; odd widths need care.
+With D2 set, D1 advances the source after every second transfer, supplying each monochrome byte twice to Magic expansion. The repetition phase starts with the transfer and carries across rows, including flush positions. Account for this when using odd row widths.
 
 ### D2 — Source Address Advancement (`$04`)
 
 ![D2 source address advancement](images/d2-source.svg)
 
-Clear D2 to hold the source address. WoW uses `$22` for rectangle fills: D1 is set but does not advance the source because D2 is clear.
+Clear D2 to hold the source address, regardless of D1. WoW uses mode `$22` for rectangle fills.
 
 ### D3 — Flush (`$08`)
 
 ![D3 flush byte](images/d3-flush.svg)
 
-D3 substitutes zero for the final transfer position of each row without advancing the source counter. For sequential, non-repeated source bytes, program width counter N rather than N−1 to provide an additional write for N source bytes per row.
+D3 substitutes zero for the final transfer position of each row and holds the source counter at that position. For N sequential, non-repeated source bytes per row, program width counter N to allow one extra write for the flush.
 
 ![Shifted pixels emitted by the flush byte](images/d3-shift.svg)
 
-WoW's actor renderer uses five source bytes and six writes per row. No padding byte is stored in the actor bitmap.
+WoW's actor renderer uses five source bytes per row. The PTB generates the sixth write automatically, keeping each bitmap row to five bytes in ROM.
 
 ### D4 — Row Address Carry Control (`$10`)
 
@@ -121,13 +178,11 @@ With D4 clear, a carry out of the low-byte addition increments the high byte. Wi
 
 ![D5 destination address direction](images/d5-destination.svg)
 
-D5 selects increment or decrement within a row. The counter does not move after the final transfer position until the row adjustment is added. To flop a complete bitmap, reverse the destination byte order and use Magic `$40` to reverse pixels within each byte.
+D5 selects increment or decrement within a row. At the final transfer position, the counter holds its address until the row adjustment is added. To flop a complete bitmap, reverse the destination byte order and use Magic `$40` to reverse pixels within each byte.
 
 ![Horizontal flop: byte order and pixel order](images/d5-flop.svg)
 
 ### Bitmap Orientation
-
-[Interactive PTB orientation](orientation.html) (HTML companion; open in a browser from the guide folder). The static diagram below also works without the companion file.
 
 ![PTB orientation diagram](images/orientation.svg)
 
@@ -144,7 +199,7 @@ For six destination positions per row:
 
 With flush enabled this width represents five source bytes plus one zero; without flush it represents six source bytes.
 
-## 3. The Magic Function Generator
+## 3. Magic Function Generator
 
 Magic processes writes through `$0000`–`$3FFF` from either the Z80 or PTB. Control is written to `$0C` and expansion colors to `$19`.
 
@@ -156,11 +211,11 @@ Magic processes writes through `$0000`–`$3FFF` from either the Z80 or PTB. Con
 | D4 (`$10`) | OR with existing graphics byte |
 | D5 (`$20`) | XOR with existing graphics byte |
 | D6 (`$40`) | Reverse the four pixel groups within the byte |
-| D7 (`$80`) | No independent vertical flip in MAME Magic logic |
+| D7 (`$80`) | Ignored by MAME Magic; used by WoW's actor renderer as an orientation flag |
 
 ![Magic operation order](images/magic-pipeline.svg)
 
-With neither OR nor XOR set, the transformed byte replaces the destination (plop). MAME gives OR precedence if both are set. OR and XOR update the pixel intercept register; XORing the same pattern twice at the same address restores the original pixels if nothing else changes between draws.
+Plop replaces the destination byte when OR and XOR are clear. MAME gives OR precedence if both are set. OR and XOR update the pixel intercept register; XORing the same pattern twice at the same address restores the original pixels if nothing else changes between draws.
 
 ### Shift and Flush
 
@@ -168,15 +223,15 @@ For a one-pixel right shift, Magic combines the current byte shifted right two b
 
 ### Expansion and Rotation
 
-Port `$19` bits 1:0 select the color for a monochrome zero; bits 3:2 select the color for a one. `$0C` maps zero to 0 and one to 3. Magic expands the high nibble then the low nibble, requiring two writes of each source byte. A PTB flush through expansion produces the selected color for zero, not necessarily zero-valued pixels.
+Port `$19` bits 1:0 select the color for a monochrome zero; bits 3:2 select the color for a one. `$0C` maps zero to 0 and one to 3. Magic expands the high nibble then the low nibble, requiring two writes of each source byte. With expansion active, a PTB flush produces pixels in the selected monochrome-zero color.
 
-Rotation uses eight writes: the first four collect a 4 × 4 tile, the next four emit its rotated rows. Vertical bitmap orientation is instead controlled by destination traversal; Magic D7 has no independent vertical flip in MAME.
+Rotation uses eight writes: the first four collect a 4 × 4 tile, the next four emit its rotated rows. WoW uses bit 7 of the actor's Magic control byte as a software orientation flag and selects vertical traversal through PBSTAT.
 
 ## 4. Illustrated Transfers
 
-These ten **constructed examples** isolate PTB operations; they are not extracted ROM routines. The patterns use pixel values 0–3 (illustrated as black, blue, yellow and red). Each register diagram lists the ordered port writes; the final `$7E` write starts the transfer. The composite diagrams show source and destination memory, not the temporal write order.
+The following ten programming examples demonstrate individual PTB operations. Each shows the source bytes, register settings, assembly sequence and resulting destination memory. The illustrations use black, blue, yellow and red for pixel values 0–3. Original DNA routines follow in Section 5.
 
-Load the listed bytes into the indicated RAM first. The snippets program the PTB only; reserve the addresses and stop other drawing during testing. All ten illustrated transfer examples have been verified through Z80 execution in MAME.
+Load the listed source bytes into reserved RAM and pause other drawing before running the examples. All ten transfers passed qualification in MAME using RAM-resident Z80 code and destination-memory readback.
 
 ### Normal Transfer
 
@@ -213,8 +268,6 @@ $D804: FF E4
 
 ![Transfer and resulting memory](images/normal-transfer.svg)
 
-[Source memory detail](images/normal-source.svg) · [Destination memory detail](images/normal-destination.svg)
-
 Expected destination:
 
 ```text
@@ -225,7 +278,7 @@ $51A0: FF E4
 
 ### Constant-Source Fill
 
-D2 is clear. Every write reads the first byte `$15`; the remaining source bytes are untouched.
+With D2 clear, the PTB reads the first byte `$15` for every write.
 
 Source RAM:
 
@@ -258,8 +311,6 @@ $D804: FF E4
 
 ![Transfer and resulting memory](images/fill-transfer.svg)
 
-[Source memory detail](images/fill-source.svg) · [Destination memory detail](images/fill-destination.svg)
-
 Expected destination:
 
 ```text
@@ -270,7 +321,7 @@ $51A0: 15 15
 
 ### Source Byte Repetition
 
-D1 repeats each source byte twice. Direct graphics RAM writes demonstrate repetition without Magic expansion.
+D1 repeats each source byte twice. Writing directly to graphics RAM shows the repeated packed pixels.
 
 Source RAM:
 
@@ -302,8 +353,6 @@ $D804: FF E4
 ```
 
 ![Transfer and resulting memory](images/repeat-transfer.svg)
-
-[Source memory detail](images/repeat-source.svg) · [Destination memory detail](images/repeat-destination.svg)
 
 Expected destination:
 
@@ -352,8 +401,6 @@ $D804: FF E4
 
 ![Transfer and resulting memory](images/flop-transfer.svg)
 
-[Source memory detail](images/flop-source.svg) · [Destination memory detail](images/flop-destination.svg)
-
 Expected destination:
 
 ```text
@@ -396,8 +443,6 @@ $D804: FF E4
 ```
 
 ![Transfer and resulting memory](images/flip-transfer.svg)
-
-[Source memory detail](images/flip-source.svg) · [Destination memory detail](images/flip-destination.svg)
 
 Expected destination:
 
@@ -446,8 +491,6 @@ $D804: FF E4
 
 ![Transfer and resulting memory](images/both-transfer.svg)
 
-[Source memory detail](images/both-source.svg) · [Destination memory detail](images/both-destination.svg)
-
 Expected destination:
 
 ```text
@@ -458,7 +501,7 @@ $51A0: 01 54
 
 ### Shift Right One Pixel with Flush
 
-D3 supplies a zero on the last transfer position of each row, without consuming a source byte. Magic shifts by two bits (one pixel).
+D3 supplies a zero on the last transfer position of each row while holding the source counter. Magic shifts by two bits (one pixel).
 
 Source RAM:
 
@@ -494,8 +537,6 @@ $D804: FF E4
 ```
 
 ![Transfer and resulting memory](images/flush-transfer.svg)
-
-[Source memory detail](images/flush-source.svg) · [Destination memory detail](images/flush-destination.svg)
 
 Expected destination:
 
@@ -546,8 +587,6 @@ $D802: E2
 
 ![Transfer and resulting memory](images/expand-transfer.svg)
 
-[Source memory detail](images/expand-source.svg) · [Destination memory detail](images/expand-destination.svg)
-
 Expected destination:
 
 ```text
@@ -591,8 +630,6 @@ $51A0: FF E4
 
 ![Transfer and resulting memory](images/reverse-transfer.svg)
 
-[Source memory detail](images/reverse-source.svg) · [Destination memory detail](images/reverse-destination.svg)
-
 Expected destination:
 
 ```text
@@ -603,7 +640,7 @@ $D804: FF E4
 
 ### Work RAM Transfer
 
-Six consecutive bytes are copied from Work RAM at `$D800` to Work RAM at `$D900`. This is a general memory copy, with no graphics or Magic processing. The pixel colors illustrate packed data only; nothing is displayed.
+The PTB also serves as a general-purpose memory transfer device. Here it copies six consecutive bytes from Work RAM at `$D800` to `$D900`. The colors in the illustration represent the packed data.
 
 Source RAM:
 
@@ -636,8 +673,6 @@ $D804: FF E4
 
 ![Transfer and resulting memory](images/workram-transfer.svg)
 
-[Source memory detail](images/workram-source.svg) · [Destination memory detail](images/workram-destination.svg)
-
 Expected destination:
 
 ```text
@@ -648,7 +683,7 @@ $D904: FF E4
 
 ## 5. How DNA Used the Pattern Board
 
-The [WoW disassembly](../../src/wow_disassembly.asm) contains five identified direct OUT instructions targeting PBSTAT. The following excerpts reproduce the ROM instructions with reconstructed labels and port symbols. Source addresses are CPU addresses, not file offsets. They show why the board exists: the game moves entire graphics regions with very little Z80 code.
+The [Wizard of Wor disassembly](https://github.com/astrocadester/WizardOfWor) identifies five direct `OUT` instructions to PBSTAT. DNA uses the PTB for screen clearing, text rendering, actor graphics and radar drawing. These excerpts reproduce the original ROM instructions with reconstructed labels and port symbols. All ROM addresses are Z80 memory addresses.
 
 | Routine | PTB mode | Use |
 |---|---|---|
@@ -660,7 +695,7 @@ The [WoW disassembly](../../src/wow_disassembly.asm) contains five identified di
 
 ### Screen Clearing — Sys_Init
 
-The routine never loads the PTB source address. Instead it maps both monochrome expansion colors to zero, making the value read from memory irrelevant.
+DNA sets both Magic expansion colors to zero. Every source byte produces zero-valued pixels, allowing `Sys_Init` to clear the display without initializing the PTB source address.
 
 ```asm
         xor     a
@@ -680,11 +715,11 @@ The routine never loads the PTB source address. Instead it maps both monochrome 
         out     (PBYHIGH),a
 ```
 
-The width counter `$4F` and height counter `$CB` give 80 × 204 = 16,320 writes. The row adjustment is one. Magic turns every byte into color index zero, clearing `$4000`–`$7FBF`. The following Work RAM clear uses LDIR instead.
+Width counter `$4F`, height counter `$CB` and row adjustment `$01` cover the entire visible framebuffer: 80 × 204 = 16,320 writes (`$4000`–`$7FBF`). The following Work RAM clear uses `LDIR`.
 
 ### Text Rendering — printstr (`$0462`)
 
-The font contains ten monochrome bytes per glyph. Mode `$26` repeats each source byte twice and Magic `$08` expands it into eight pixels. C bit 7 selects the orientation. The alternate orientation reverses both axes: Magic flops the pixels while the PTB traverses the rectangle from bottom right.
+Each glyph occupies ten monochrome bytes in ROM. Mode `$26` supplies each byte twice to Magic `$08`, expanding it into an eight-pixel scanline. C bit 7 selects the orientation. The alternate orientation reverses both axes: Magic flops the pixels while the PTB traverses the rectangle from bottom right.
 
 | Setting | Forward | Alternate |
 |---|---:|---:|
@@ -707,7 +742,7 @@ It reloads the source and destination for each glyph. The font lookup routine ch
 
 ### Actor Graphics — Draw_Actor_Record (`$0B92`)
 
-This routine is particularly useful because the original program handles all four orientations with one setup sequence. HL points to a five-byte graphics descriptor:
+DNA's actor renderer handles all four bitmap orientations with a single setup routine. HL points to a five-byte graphics descriptor:
 
 | Offset | Meaning |
 |---:|---|
@@ -768,7 +803,7 @@ D builds the mode; E begins at +5 and changes to −5 for forward destination tr
         ret
 ```
 
-The resulting modes and adjustments are those in the six-position orientation table. The routine does not calculate the destination corner; the descriptor supplies it. Magic control bits 1:0 provide sub-byte positioning.
+The resulting modes and row adjustments match the six-position orientation table in Section 2. The graphics descriptor supplies the starting destination address; Magic control bits 1:0 position the actor within a byte.
 
 ### Vertical Lines and Rectangle Fills (`$18A8` / `$191B`)
 
@@ -795,7 +830,7 @@ The rectangle helper has two entries. `$191B` selects mode `$22`; `$191F` leaves
         ret
 ```
 
-Draw_Radar_Grid uses this helper with Magic expansion, the fixed source pattern at `$1937` and different rectangle sizes and expansion colors. Here is the first pair of rectangles in that routine:
+`Draw_Radar_Grid` reuses the fixed source pattern at `$1937` with Magic expansion to draw rectangles in different sizes and colors. The first two calls draw equal-sized rectangles at different screen addresses:
 
 ```asm
         ld      a,$08
@@ -810,9 +845,9 @@ Draw_Radar_Grid uses this helper with Magic expansion, the fixed source pattern 
         call    Pattern_Board_Blit_Rectangle
 ```
 
-The source pattern starts with `$FF`. Expansion `$04` maps set bits to color index 1. BC=`$1107` describes 18 destination bytes (72 pixels) by eight scanlines. Only HL changes between the two calls. In both cases the rectangle helper holds the source address and steps the destination. The `$191F` entry is also usable for an ordinary forward bitmap transfer.
+The source pattern starts with `$FF`. Expansion `$04` maps set bits to color index 1. BC=`$1107` describes 18 destination bytes (72 pixels) by eight scanlines. DNA changes only HL between the two calls, reusing the same source, color and rectangle dimensions. Entry `$191F` also supports forward bitmap transfers.
 
-## 6. Practical Programming
+## 6. Programming the PTB
 
 ### Pixel Coordinates
 
@@ -825,11 +860,11 @@ Magic shift   = X & $03
 
 X ranges from 0–319 and therefore needs nine bits. The low two bits select the shift; use the full X coordinate to calculate the byte address. Select the appropriate destination corner for reversed traversal. When shifting a packed pattern, allow an extra destination byte for flush and ensure the entire rectangle stays inside the screen.
 
-For a destination rectangle with top-left byte address M, W write positions and H rows, the other starting addresses are M + W − 1 (flop), M + (H − 1) × `$50` (flip), and M + (H − 1) × `$50` + W − 1 (both). W includes the flush position if enabled. These are byte-rectangle corners, not a substitute for choosing the correct pixel anchor when the pattern is shifted.
+For a destination rectangle with top-left byte address M, W write positions and H rows, the other starting addresses are M + W − 1 (flop), M + (H − 1) × `$50` (flip), and M + (H − 1) × `$50` + W − 1 (both). W includes the flush position if enabled. Use the intended pixel anchor to select the byte corner and Magic shift together.
 
-For example, pixel (101, 20) gives byte address `$0659` and shift 1. A two-byte-wide source shifted one pixel right needs three write positions, width counter `$02` and adjustment `$4E`. Choose Magic `$01` and PTB `$2C` instead of storing a padding byte in every row.
+For example, pixel (101, 20) gives byte address `$0659` and shift 1. A two-byte-wide source shifted one pixel right needs three write positions, width counter `$02` and adjustment `$4E`. Magic `$01` and PTB `$2C` generate the extra byte at the end of each row.
 
-A forward transfer using the original ROM helper at `$191F` can be as simple as:
+The original DNA routine at `$191F` can perform an unshifted forward copy through Magic:
 
 ```asm
         xor     a
@@ -842,83 +877,23 @@ A forward transfer using the original ROM helper at `$191F` can be as simple as:
         call    $191F
 ```
 
-This constructed call uses the original X2 routine and copies two bytes per row for three rows through Magic. It assumes an initialized display, a valid stack and the six source bytes already in RAM.
-
-### Quick Reference
-
-#### PTB port sequence
-
-| Port | Function |
-|---|---|
-| `$78` | Source low |
-| `$79` | Source high |
-| `$7A` | PBSTAT; clears destination low |
-| `$7B` | Destination low (first write) |
-| `$7C` | Destination high |
-| `$7B` | Row adjustment (second write) |
-| `$7D` | Width counter |
-| `$7E` | Height counter; starts transfer |
-
-#### PBSTAT — `$7A`
-
-| Mask | Set bit |
-|---|---|
-| `$01` | Reverse bus transfer |
-| `$02` | Repeat source byte if D2 set |
-| `$04` | Advance source |
-| `$08` | Substitute zero at row end |
-| `$10` | Row offset minus 256 |
-| `$20` | Increment destination (otherwise decrement) |
-| `$C0` | Unused |
-
-#### MAGIC — `$0C`
-
-| Mask | Function |
-|---|---|
-| `$03` | Shift 0–3 pixels |
-| `$04` | Rotate 4 × 4 tile |
-| `$08` | Expand monochrome data |
-| `$10` | OR |
-| `$20` | XOR |
-| `$40` | Flop pixels within byte |
-| `$80` | No independent vertical flip in MAME |
-
-With neither OR nor XOR: plop. XPAND (`$19`): bits 1:0 select color for zero; 3:2 select color for one.
-
-#### Common modes
-
-| PBSTAT | Operation |
-|---|---|
-| `$24` | Forward copy |
-| `$20/$22` | Fixed-source fill |
-| `$26` | Repeat source; expansion with MAGIC `$08` |
-| `$04` | Flop with MAGIC `$40` |
-| `$2C` | Forward copy with flush |
-| `$0C` | Flop with flush; MAGIC `$40` + shift |
-| `$34/$14` | Flip / both (flop requires MAGIC `$40`) |
-| `$3C/$1C` | Flip / both with flush |
-| `$25` | Screen readback |
-
-**Counters:** width = write positions − 1; height = rows − 1. Flush consumes one write position with no source advancement.
-
-**Row adjustment:** V − (H × B), with V = ±80, H = ±1, B = width counter. Encode negative offsets modulo 256 and set D4.
-
-**Addresses:** `$0000–$3FFF` Magic writes; `$4000–$7FFF` direct graphics writes. Hi-res stride `$50`; four pixels per byte.
+This example calls the original X2 routine to copy two bytes per row for three rows through Magic. Initialize the display and stack, and load the six source bytes into RAM before calling it.
 
 ## Appendix — MAME Implementation
 
-The WoW address map in astrocde.cpp routes writes at `$0000`–`$3FFF` to astrocade_funcgen_w and writes at `$4000`–`$7FFF` directly to graphics RAM. In astrocde_v.cpp, writing `$7E` invokes execute_blit synchronously. It reads and writes the CPU's program address space; the address map selects Magic where appropriate.
+The PBSTAT D4 and D5 definitions in this guide follow MAME 0.289's executable logic. The introductory source comments in `astrocde_v.cpp` interchange these two bits.
+
+In MAME 0.289, the WoW address map in `astrocde.cpp` routes writes at `$0000`–`$3FFF` to astrocade_funcgen_w and writes at `$4000`–`$7FFF` directly to graphics RAM. In `astrocde_v.cpp`, writing `$7E` invokes `execute_blit` synchronously. It reads and writes the CPU's program address space; the address map selects Magic where appropriate.
 
 ![Direct graphics RAM transfer](images/mame-direct.svg)
 
 ![Magic transfer](images/mame-magic.svg)
 
-MAME charges four CPU cycles per transfer position (including flush), compared with 21 T-states per repeated byte for Z80 LDIR and 16 for its last byte. PTB setup adds overhead. This is a comparison of emulator timing, not a measured physical-board benchmark.
+MAME charges four CPU cycles per transfer position (including flush), compared with 21 T-states per repeated byte for Z80 LDIR and 16 for its last byte. PTB setup adds overhead. The four-cycle figure is MAME's timing model for the PTB.
 
 ## References
 
 - [Midway Card Rack System Manual (1980)](https://arcarc.xmission.com/PDF_Arcade_Bally_Midway/Midways_Card_Rack_System_Part_1.pdf), Pattern Board and Data Chip theory of operation.
 - [Bally System Description](https://ballyalley.com/ml/ml_docs/Bally_System_Description-Searchable.pdf), original system and Magic graphics documentation.
-- [Wizard of Wor disassembly](https://github.com/astrocadester/WizardOfWor/blob/main/src/wow_disassembly.asm), original DNA software with reconstructed labels.
+- [Wizard of Wor disassembly](https://github.com/astrocadester/WizardOfWor), original DNA software with reconstructed labels.
 - MAME 0.289: [address maps](https://github.com/mamedev/mame/blob/mame0289/src/mame/bally/astrocde.cpp) and [Pattern Board / Magic implementation](https://github.com/mamedev/mame/blob/mame0289/src/mame/bally/astrocde_v.cpp).
-
