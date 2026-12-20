@@ -176,7 +176,7 @@ Rotation uses eight writes: the first four collect a 4 × 4 tile, the next four 
 
 These ten **constructed examples** isolate PTB operations; they are not extracted ROM routines. The patterns use pixel values 0–3 (illustrated as black, blue, yellow and red). Each register diagram lists the ordered port writes; the final `$7E` write starts the transfer. The composite diagrams show source and destination memory, not the temporal write order.
 
-Load the listed bytes into the indicated RAM first. The snippets program the PTB only; reserve the addresses and stop other drawing during testing. All ten examples passed native Z80 execution in MAME on 2026-12-20; observed port writes and memory bytes matched the documented results. See [qualification](QUALIFICATION.md) for runtime status and the native Z80 test runner.
+Load the listed bytes into the indicated RAM first. The snippets program the PTB only; reserve the addresses and stop other drawing during testing. All ten illustrated transfer examples have been verified through Z80 execution in MAME.
 
 ### Normal Transfer
 
