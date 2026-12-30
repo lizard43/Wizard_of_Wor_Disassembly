@@ -1,5 +1,7 @@
 # Wizard of Wor
 
+[DNA Design Reference](docs/dna-design-reference.md) — reusable software and hardware techniques.
+
 This project is a byte-exact reconstruction and reverse-engineering baseline for Wizard of Wor, released by Dave Nutting Associates (DNA) / Midway in 1980.
 
 - Dave Nutting (Game Design)
